@@ -1,0 +1,20 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-slate-950 text-slate-100 select-none antialiased;
+    touch-action: manipulation; /* Optimización táctil para tablets Android */
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* Ocultar barra de scroll en grillas táctiles */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
