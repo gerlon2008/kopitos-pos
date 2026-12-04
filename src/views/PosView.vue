@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { ref } from 'vue';
+import { useRouter } from 'vue-router';
 import { usePosStore } from '@/stores/pos';
-import { Wifi } from 'lucide-vue-next';
+import { Wifi, Tv2 } from 'lucide-vue-next';
 import TicketPanel from '@/components/pos/TicketPanel.vue';
 import SelectorGustosModal from '@/components/pos/SelectorGustosModal.vue';
 import type { CategoriaProducto } from '@/types/pos';
 
+const router = useRouter();
 const pos = usePosStore();
 
 const categoriaActiva = ref<CategoriaProducto | 'todas'>('todas');
@@ -56,8 +58,17 @@ function filtrarProductos() {
         </div>
       </div>
 
-      <!-- Selector Rápido de Vendedor / PIN -->
+      <!-- Selector Rápido de Vendedor / PIN y Cartelería -->
       <div class="flex items-center gap-3">
+        <button
+          @click="router.push('/admin')"
+          class="flex items-center gap-2 bg-emerald-950/90 hover:bg-emerald-900 border border-emerald-700/70 text-emerald-200 px-3.5 py-2 rounded-xl text-xs font-bold active:scale-95 transition-all"
+          title="Ir al Panel de Cartelería Digital"
+        >
+          <Tv2 class="w-4 h-4 text-[#F776D4]" />
+          <span class="hidden sm:inline">Cartelería TV</span>
+        </button>
+
         <button 
           @click="mostrarModalPIN = true"
           class="flex items-center gap-2.5 bg-slate-800 hover:bg-slate-750 border border-slate-700/80 px-3.5 py-2 rounded-xl active:scale-95 transition-all"

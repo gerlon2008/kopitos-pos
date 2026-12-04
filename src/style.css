@@ -4,10 +4,247 @@
 
 @layer base {
   body {
-    @apply bg-slate-950 text-slate-100 select-none antialiased;
-    touch-action: manipulation; /* Optimización táctil para tablets Android */
+    @apply bg-slate-950 text-slate-100 antialiased;
+    font-family: 'Outfit', system-ui, -apple-system, sans-serif;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
   }
+}
+
+/* Tipografías de marca para Cartelería Digital */
+.font-signage-flavor {
+  font-family: 'Barlow Condensed', 'Outfit', sans-serif;
+}
+
+.font-signage-brand {
+  font-family: 'Fredoka', 'Outfit', sans-serif;
+}
+
+.font-signage-ui {
+  font-family: 'Outfit', system-ui, sans-serif;
+}
+
+/* Sombra oficial de alto contraste directo sobre verde esmeralda */
+.signage-text-shadow {
+  text-shadow: 0 2px 6px rgba(3, 28, 22, 0.55);
+}
+
+.signage-price-shadow {
+  text-shadow:
+    0 3px 10px rgba(3, 28, 22, 0.6),
+    0 0 24px rgba(255, 255, 255, 0.14);
+}
+
+/* Pulso luminoso sutil para precios gigantes */
+@keyframes priceGlowPulse {
+  0%, 100% {
+    filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.14));
+  }
+  50% {
+    filter: drop-shadow(0 0 18px rgba(247, 118, 212, 0.28));
+  }
+}
+
+.animate-price-glow {
+  animation: priceGlowPulse 5.5s ease-in-out infinite;
+}
+
+/* Animaciones GPU 60 FPS para manchas orgánicas del fondo */
+@keyframes blobDriftA {
+  0% {
+    transform: translate3d(-6%, -4%, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(8%, 6%, 0) scale(1.12);
+  }
+  100% {
+    transform: translate3d(-3%, 10%, 0) scale(0.95);
+  }
+}
+
+@keyframes blobDriftB {
+  0% {
+    transform: translate3d(7%, 5%, 0) scale(1.06);
+  }
+  50% {
+    transform: translate3d(-9%, -6%, 0) scale(0.92);
+  }
+  100% {
+    transform: translate3d(4%, -9%, 0) scale(1.1);
+  }
+}
+
+@keyframes blobDriftC {
+  0% {
+    transform: translate3d(0%, 8%, 0) scale(0.94);
+  }
+  50% {
+    transform: translate3d(-8%, -4%, 0) scale(1.14);
+  }
+  100% {
+    transform: translate3d(9%, -2%, 0) scale(1.02);
+  }
+}
+
+@keyframes blobDriftD {
+  0% {
+    transform: translate3d(-8%, 4%, 0) scale(1.08);
+  }
+  50% {
+    transform: translate3d(6%, -8%, 0) scale(0.96);
+  }
+  100% {
+    transform: translate3d(2%, 7%, 0) scale(1.12);
+  }
+}
+
+.signage-blob {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(clamp(65px, 5vw, 175px));
+  will-change: transform;
+  pointer-events: none;
+}
+
+.signage-blob-a {
+  animation: blobDriftA 22s ease-in-out infinite alternate;
+}
+
+.signage-blob-b {
+  animation: blobDriftB 26s ease-in-out infinite alternate;
+  animation-delay: -5s;
+}
+
+.signage-blob-c {
+  animation: blobDriftC 19s ease-in-out infinite alternate;
+  animation-delay: -9s;
+}
+
+.signage-blob-d {
+  animation: blobDriftD 28s ease-in-out infinite alternate;
+  animation-delay: -13s;
+}
+
+.signage-blob-e {
+  animation: blobDriftA 24s ease-in-out infinite alternate-reverse;
+  animation-delay: -7s;
+}
+
+.signage-blob-f {
+  animation: blobDriftC 21s ease-in-out infinite alternate-reverse;
+  animation-delay: -3s;
+}
+
+.signage-blobs-static .signage-blob {
+  animation-play-state: paused !important;
+}
+
+/* Transición fade suave para multimedia */
+.slide-fade-enter-active,
+.slide-fade-leave-active {
+  transition: opacity 0.65s ease;
+}
+
+.slide-fade-enter-from,
+.slide-fade-leave-to {
+  opacity: 0;
+}
+
+/* Animaciones decorativas de temporada (GPU 60 FPS) */
+@keyframes seasonalSnowFall {
+  0% {
+    transform: translate3d(0, -6vh, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(34px, 52vh, 0) rotate(180deg);
+  }
+  100% {
+    transform: translate3d(-18px, 108vh, 0) rotate(360deg);
+  }
+}
+
+@keyframes seasonalSnowPileGrow {
+  0% {
+    transform: scaleY(0.32);
+    opacity: 0.72;
+  }
+  100% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes seasonalTwinkle {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+}
+
+@keyframes seasonalFloatUp {
+  0% {
+    transform: translate3d(0, 4vh, 0) scale(0.8);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.75;
+  }
+  85% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translate3d(26px, -110vh, 0) scale(1.15);
+    opacity: 0;
+  }
+}
+
+@keyframes seasonalPetalFall {
+  0% {
+    transform: translate3d(-20px, -6vh, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(55px, 50vh, 0) rotate(170deg);
+  }
+  100% {
+    transform: translate3d(110px, 108vh, 0) rotate(340deg);
+  }
+}
+
+.seasonal-snow-fall {
+  animation-name: seasonalSnowFall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+.seasonal-snow-pile {
+  animation: seasonalSnowPileGrow 38s ease-out forwards;
+  will-change: transform, opacity;
+}
+
+.seasonal-twinkle {
+  animation: seasonalTwinkle 2.6s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.seasonal-float-up {
+  animation-name: seasonalFloatUp;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  will-change: transform, opacity;
+}
+
+.seasonal-petal-fall {
+  animation-name: seasonalPetalFall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
 }
 
 /* Ocultar barra de scroll en grillas táctiles */

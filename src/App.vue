@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import PosView from './views/PosView.vue';
+import { RouterView } from 'vue-router';
 </script>
 
 <template>
-  <PosView />
+  <RouterView />
 </template>
