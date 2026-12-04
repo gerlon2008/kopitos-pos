@@ -48,10 +48,20 @@ export interface PriceWeightItem {
 export interface PriceStepItem {
   id: string;
   label: string;
+  subtitle?: string;
   price: number;
   active: boolean;
   /** Referencia opcional al producto del POS */
   posProductoId?: string;
+}
+
+export interface PriceCategory {
+  id: string;
+  title: string;
+  /** 'left' = debajo de Potes por Peso | 'right' = columna central de categorías */
+  placement: 'left' | 'right';
+  active: boolean;
+  items: PriceStepItem[];
 }
 
 export interface FeaturedPromo {
@@ -112,7 +122,8 @@ export interface SignageStateSnapshot {
   columns: ColumnConfig[];
   flavors: FlavorItem[];
   weightPrices: PriceWeightItem[];
-  stepPrices: PriceStepItem[];
+  stepPrices?: PriceStepItem[];
+  priceCategories: PriceCategory[];
   playlist: MediaPlaylistItem[];
   settings: SignageSettings;
 }

@@ -51,25 +51,32 @@ function showToast(msg: string) {
 // --- TAB PRECIOS ---
 const newWeightLabel = ref('');
 const newWeightSubtitle = ref('Hasta 2 sabores');
-const newWeightPrice = ref<number>(3000);
-const newStepLabel = ref('');
-const newStepPrice = ref<number>(3000);
+const newWeightPrice = ref<number>(10000);
+const newCatItemDraft = ref<Record<string, { label: string; price: number }>>({});
+
+function getCatDraft(catId: string) {
+  if (!newCatItemDraft.value[catId]) {
+    newCatItemDraft.value[catId] = { label: '', price: 5000 };
+  }
+  return newCatItemDraft.value[catId];
+}
 
 function handleAddWeightPrice() {
   if (!newWeightLabel.value.trim()) return;
   signage.addWeightPrice(newWeightLabel.value, newWeightSubtitle.value, newWeightPrice.value);
   newWeightLabel.value = '';
   newWeightSubtitle.value = 'Hasta 2 sabores';
-  newWeightPrice.value = 3000;
+  newWeightPrice.value = 10000;
   showToast('Formato agregado a "Potes por Peso" y sincronizado en TV 2');
 }
 
-function handleAddStepPrice() {
-  if (!newStepLabel.value.trim()) return;
-  signage.addStepPrice(newStepLabel.value, newStepPrice.value);
-  newStepLabel.value = '';
-  newStepPrice.value = 3000;
-  showToast('Item agregado a "Al Paso" y sincronizado en TV 2');
+function handleAddCategoryItem(catId: string, catTitle: string) {
+  const draft = getCatDraft(catId);
+  if (!draft.label.trim()) return;
+  signage.addCategoryItem(catId, draft.label, draft.price);
+  draft.label = '';
+  draft.price = 5000;
+  showToast(`Producto agregado a "${catTitle}" y sincronizado en TV 2`);
 }
 
 function handleSyncFromPos() {
@@ -584,76 +591,103 @@ onUnmounted(() => {
             </form>
           </div>
 
-          <!-- AL PASO -->
-          <div class="rounded-2xl bg-[#073B30] border border-white/10 p-5 space-y-4">
-            <div class="flex items-center justify-between border-b border-white/10 pb-3">
-              <h2 class="font-extrabold text-base uppercase tracking-wider text-[#F776D4]">
-                Al Paso (Vasitos, Cucurucho, Batidos)
-              </h2>
-              <span class="text-xs text-white/60">Bloque inferior izq. TV 2</span>
+          <!-- TODAS LAS CATEGORÍAS DE PRECIOS (CUCURUCHO, MALTEADAS, COPAS, PALITOS, ENVASADOS, EXTRAS) -->
+          <div
+            v-for="cat in signage.priceCategories"
+            :key="cat.id"
+            class="rounded-2xl bg-[#073B30] border border-white/10 p-5 space-y-4"
+          >
+            <div class="flex items-center justify-between gap-2 border-b border-white/10 pb-3">
+              <div class="flex items-center gap-2 flex-1">
+                <input
+                  type="text"
+                  v-model="cat.title"
+                  @input="signage.saveChanges()"
+                  class="bg-transparent font-extrabold text-base uppercase tracking-wider text-[#F776D4] focus:outline-none focus:bg-black/20 rounded px-1 -ml-1 w-full"
+                />
+              </div>
+              <label class="inline-flex items-center gap-2 text-xs font-bold cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  v-model="cat.active"
+                  @change="signage.saveChanges()"
+                  class="w-4 h-4 accent-[#F776D4]"
+                />
+                <span>Visible en TV</span>
+              </label>
             </div>
 
             <div class="space-y-2.5">
               <div
-                v-for="step in signage.stepPrices"
-                :key="step.id"
-                class="flex flex-wrap sm:flex-nowrap items-center gap-2.5 rounded-xl bg-black/25 border border-white/10 p-3"
+                v-for="item in cat.items"
+                :key="item.id"
+                class="flex flex-wrap sm:flex-nowrap items-center gap-2 rounded-xl bg-black/25 border border-white/10 p-2.5"
               >
                 <input
                   type="checkbox"
-                  v-model="step.active"
+                  v-model="item.active"
                   @change="signage.saveChanges()"
                   class="w-4 h-4 accent-[#F776D4] shrink-0"
                   title="Mostrar en TV 2"
                 />
-                <input
-                  type="text"
-                  v-model="step.label"
-                  @input="signage.saveChanges()"
-                  class="flex-1 min-w-[140px] px-3 py-2 rounded-lg bg-[#04231C] border border-white/15 focus:border-[#F776D4] focus:outline-none text-sm font-semibold text-white"
-                />
+                <div class="flex-1 min-w-[140px] space-y-1">
+                  <input
+                    type="text"
+                    v-model="item.label"
+                    @input="signage.saveChanges()"
+                    class="w-full px-3 py-1.5 rounded-lg bg-[#04231C] border border-white/15 focus:border-[#F776D4] focus:outline-none text-sm font-semibold text-white"
+                  />
+                  <input
+                    v-if="item.subtitle !== undefined"
+                    type="text"
+                    v-model="item.subtitle"
+                    @input="signage.saveChanges()"
+                    placeholder="Detalle / variantes"
+                    class="w-full px-3 py-1 rounded-lg bg-[#04231C]/70 border border-white/10 focus:border-[#F776D4] focus:outline-none text-xs text-white/75"
+                  />
+                </div>
                 <div class="relative w-32 shrink-0">
                   <span class="absolute left-3 top-1/2 -translate-y-1/2 text-white/50 font-bold text-sm">$</span>
                   <input
                     type="number"
                     min="0"
-                    step="100"
-                    v-model.number="step.price"
+                    step="500"
+                    v-model.number="item.price"
                     @input="signage.saveChanges()"
-                    class="w-full pl-7 pr-3 py-2 rounded-lg bg-[#04231C] border border-white/15 focus:border-[#F776D4] focus:outline-none text-sm font-black text-white tabular-nums"
+                    class="w-full pl-7 pr-3 py-1.5 rounded-lg bg-[#04231C] border border-white/15 focus:border-[#F776D4] focus:outline-none text-sm font-black text-white tabular-nums"
                   />
                 </div>
                 <button
-                  @click="signage.deleteStepPrice(step.id)"
+                  @click="signage.deleteCategoryItem(cat.id, item.id)"
                   class="p-2 rounded-lg text-rose-300/70 hover:text-rose-300 hover:bg-rose-500/15 transition-colors"
-                  title="Eliminar item"
+                  title="Eliminar producto"
                 >
                   <Trash2 class="w-4 h-4" />
                 </button>
               </div>
             </div>
 
-            <!-- Agregar nuevo item Al Paso -->
+            <!-- Agregar nuevo producto a la categoría -->
             <form
-              @submit.prevent="handleAddStepPrice"
+              @submit.prevent="handleAddCategoryItem(cat.id, cat.title)"
               class="pt-2 border-t border-white/10 flex flex-wrap sm:flex-nowrap gap-2"
             >
               <input
-                v-model="newStepLabel"
+                v-model="getCatDraft(cat.id).label"
                 type="text"
-                placeholder="Nuevo item (ej: Paleta Artesanal)"
-                class="flex-1 min-w-[160px] px-3 py-2 rounded-xl bg-[#04231C] border border-white/15 focus:border-[#F776D4] focus:outline-none text-sm"
+                :placeholder="`Agregar a ${cat.title}...`"
+                class="flex-1 min-w-[150px] px-3 py-2 rounded-xl bg-[#04231C] border border-white/15 focus:border-[#F776D4] focus:outline-none text-sm"
               />
               <input
-                v-model.number="newStepPrice"
+                v-model.number="getCatDraft(cat.id).price"
                 type="number"
                 min="0"
-                step="100"
+                step="500"
                 class="w-28 px-3 py-2 rounded-xl bg-[#04231C] border border-white/15 focus:border-[#F776D4] focus:outline-none text-sm font-bold"
               />
               <button
                 type="submit"
-                class="px-4 py-2 rounded-xl bg-[#F776D4] hover:bg-[#f98edc] text-[#05362B] font-extrabold text-sm inline-flex items-center gap-1.5"
+                class="px-3.5 py-2 rounded-xl bg-[#F776D4] hover:bg-[#f98edc] text-[#05362B] font-extrabold text-sm inline-flex items-center gap-1"
               >
                 <Plus class="w-4 h-4" />
                 <span>Agregar</span>

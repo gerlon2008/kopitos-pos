@@ -5,7 +5,7 @@ import type {
   ColumnNumber,
   FlavorItem,
   MediaPlaylistItem,
-  PriceStepItem,
+  PriceCategory,
   PriceWeightItem,
   SignageSettings,
   SignageStateSnapshot,
@@ -15,7 +15,7 @@ import { usePosStore } from '@/stores/pos';
 
 const STORAGE_KEY = 'kopitos_signage_config_v1';
 const BROADCAST_CHANNEL_NAME = 'kopitos_signage_sync_v1';
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 function createDefaultColumns(): ColumnConfig[] {
   return [
@@ -99,7 +99,7 @@ function createDefaultWeightPrices(): PriceWeightItem[] {
       id: 'w-1kg',
       label: '1 KG',
       subtitle: 'Hasta 4 sabores',
-      price: 14500,
+      price: 28000,
       badge: '★ TOP',
       accent: 'pink-solid',
       active: true,
@@ -109,7 +109,7 @@ function createDefaultWeightPrices(): PriceWeightItem[] {
       id: 'w-500g',
       label: '1/2 KG',
       subtitle: 'Hasta 3 sabores',
-      price: 8200,
+      price: 18000,
       accent: 'white-outline',
       active: true,
       posProductoId: 'p-2',
@@ -118,7 +118,7 @@ function createDefaultWeightPrices(): PriceWeightItem[] {
       id: 'w-250g',
       label: '1/4 KG',
       subtitle: 'Hasta 2 sabores',
-      price: 4600,
+      price: 10000,
       accent: 'pink-outline',
       active: true,
       posProductoId: 'p-3',
@@ -126,12 +126,80 @@ function createDefaultWeightPrices(): PriceWeightItem[] {
   ];
 }
 
-function createDefaultStepPrices(): PriceStepItem[] {
+function createDefaultPriceCategories(): PriceCategory[] {
   return [
-    { id: 's-vaso1', label: 'Vasito 1 Bocha', price: 2500, active: true, posProductoId: 'p-5' },
-    { id: 's-vaso2', label: 'Vasito 2 Bochas', price: 3400, active: true },
-    { id: 's-cucu', label: 'Cucurucho', price: 3600, active: true, posProductoId: 'p-4' },
-    { id: 's-milk', label: 'Milkshake / Batido', price: 4200, active: true },
+    {
+      id: 'cat-bochas',
+      title: 'CUCURUCHO / VASITO',
+      placement: 'left',
+      active: true,
+      items: [
+        { id: 'b-1', label: '1 Bocha', price: 6000, active: true, posProductoId: 'p-5' },
+        { id: 'b-2', label: '2 Bochas', price: 8000, active: true, posProductoId: 'p-4' },
+        { id: 'b-3', label: '3 Bochas', price: 10000, active: true },
+      ],
+    },
+    {
+      id: 'cat-malteadas',
+      title: 'MALTEADAS',
+      placement: 'left',
+      active: true,
+      items: [
+        {
+          id: 'm-1',
+          label: 'Malteada',
+          subtitle: 'Sin fruta • Con fruta • Con café',
+          price: 8000,
+          active: true,
+        },
+      ],
+    },
+    {
+      id: 'cat-copas',
+      title: 'COPAS',
+      placement: 'right',
+      active: true,
+      items: [
+        { id: 'c-1', label: 'Capelina', price: 9000, active: true },
+        { id: 'c-2', label: 'Copa Sundae', price: 11000, active: true },
+        { id: 'c-3', label: "Copa Kopito's", price: 12000, active: true },
+        { id: 'c-4', label: 'Lemon Champ', price: 12000, active: true },
+        { id: 'c-5', label: 'Don Pedro', price: 11000, active: true },
+      ],
+    },
+    {
+      id: 'cat-palitos',
+      title: 'PALITOS',
+      placement: 'right',
+      active: true,
+      items: [
+        { id: 'pal-1', label: 'Agua', price: 1000, active: true },
+        { id: 'pal-2', label: 'Bombón', price: 2000, active: true },
+        { id: 'pal-3', label: 'Escocés', price: 3000, active: true },
+      ],
+    },
+    {
+      id: 'cat-envasados',
+      title: 'ENVASADOS',
+      placement: 'right',
+      active: true,
+      items: [
+        { id: 'env-1', label: 'Tacita x125cc', price: 4000, active: true },
+        { id: 'env-2', label: 'Pote 1 Lt.', price: 11000, active: true },
+        { id: 'env-3', label: 'Pote 3 Lt.', price: 19000, active: true },
+      ],
+    },
+    {
+      id: 'cat-extras',
+      title: 'EXTRAS',
+      placement: 'right',
+      active: true,
+      items: [
+        { id: 'ext-1', label: 'Torta Helada', price: 28000, active: true },
+        { id: 'ext-2', label: 'Baño de Chocolate', price: 2000, active: true },
+        { id: 'ext-3', label: 'Porción Crema', price: 4000, active: true },
+      ],
+    },
   ];
 }
 
@@ -157,7 +225,7 @@ function createDefaultSettings(): SignageSettings {
       tag: 'PROMO DESTACADA',
       title: '2 x 1/4 KG',
       subtitle: 'Elegí tus sabores artesanales favoritos para compartir',
-      priceText: '$8.400',
+      priceText: '$18.000',
       cta: '¡APROVECHALA HOY!',
     },
   };
@@ -209,7 +277,7 @@ function createDefaultSnapshot(): SignageStateSnapshot {
     columns: createDefaultColumns(),
     flavors: createDefaultFlavors(),
     weightPrices: createDefaultWeightPrices(),
-    stepPrices: createDefaultStepPrices(),
+    priceCategories: createDefaultPriceCategories(),
     playlist: createDefaultPlaylist(),
     settings: createDefaultSettings(),
   };
@@ -219,7 +287,7 @@ export const useSignageStore = defineStore('signage', () => {
   const columns = ref<ColumnConfig[]>(createDefaultColumns());
   const flavors = ref<FlavorItem[]>(createDefaultFlavors());
   const weightPrices = ref<PriceWeightItem[]>(createDefaultWeightPrices());
-  const stepPrices = ref<PriceStepItem[]>(createDefaultStepPrices());
+  const priceCategories = ref<PriceCategory[]>(createDefaultPriceCategories());
   const playlist = ref<MediaPlaylistItem[]>(createDefaultPlaylist());
   const settings = ref<SignageSettings>(createDefaultSettings());
   const lastUpdatedAt = ref<number>(Date.now());
@@ -236,7 +304,7 @@ export const useSignageStore = defineStore('signage', () => {
       columns: columns.value,
       flavors: flavors.value,
       weightPrices: weightPrices.value,
-      stepPrices: stepPrices.value,
+      priceCategories: priceCategories.value,
       playlist: playlist.value,
       settings: settings.value,
     };
@@ -254,8 +322,8 @@ export const useSignageStore = defineStore('signage', () => {
       if (Array.isArray(snapshot.weightPrices)) {
         weightPrices.value = snapshot.weightPrices;
       }
-      if (Array.isArray(snapshot.stepPrices)) {
-        stepPrices.value = snapshot.stepPrices;
+      if (Array.isArray(snapshot.priceCategories) && snapshot.priceCategories.length > 0) {
+        priceCategories.value = snapshot.priceCategories;
       }
       if (Array.isArray(snapshot.playlist)) {
         playlist.value = snapshot.playlist;
@@ -321,12 +389,12 @@ export const useSignageStore = defineStore('signage', () => {
         const parsed = JSON.parse(saved) as Partial<SignageStateSnapshot>;
         applySnapshot(parsed);
 
-        if ((parsed.version || 1) < SCHEMA_VERSION) {
+        const prevVersion = parsed.version || 1;
+        if (prevVersion < 2) {
           const defaults = createDefaultFlavors();
           const normalize = (s: string) => s.trim().toLowerCase();
           const existingNames = new Set(flavors.value.map((f) => normalize(f.name)));
 
-          // Marcar Chocolate con naranja como desmarcado según lista actualizada
           const chocoNaranja = flavors.value.find(
             (f) => normalize(f.name) === 'chocolate con naranja'
           );
@@ -334,7 +402,6 @@ export const useSignageStore = defineStore('signage', () => {
             chocoNaranja.active = false;
           }
 
-          // Incorporar sabores nuevos (activos y tachados/desmarcados) si aún no existen
           for (const def of defaults) {
             if (!existingNames.has(normalize(def.name))) {
               const colItems = flavors.value.filter((f) => f.column === def.column);
@@ -346,7 +413,18 @@ export const useSignageStore = defineStore('signage', () => {
               });
             }
           }
+        }
 
+        if (prevVersion < 3) {
+          // Migrar a lista completa real de precios de Kopito's (Potes, Bochas, Malteadas, Copas, Palitos, Envasados, Extras)
+          weightPrices.value = createDefaultWeightPrices();
+          priceCategories.value = createDefaultPriceCategories();
+          if (settings.value.featuredPromo.priceText === '$8.400') {
+            settings.value.featuredPromo.priceText = '$18.000';
+          }
+        }
+
+        if (prevVersion < SCHEMA_VERSION) {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(buildSnapshot()));
         }
       } else {
@@ -401,7 +479,18 @@ export const useSignageStore = defineStore('signage', () => {
   }
 
   const activeWeightPrices = computed(() => weightPrices.value.filter((p) => p.active));
-  const activeStepPrices = computed(() => stepPrices.value.filter((p) => p.active));
+  const activeLeftCategories = computed(() =>
+    priceCategories.value
+      .filter((c) => c.active && c.placement === 'left')
+      .map((c) => ({ ...c, items: c.items.filter((i) => i.active) }))
+      .filter((c) => c.items.length > 0)
+  );
+  const activeRightCategories = computed(() =>
+    priceCategories.value
+      .filter((c) => c.active && c.placement === 'right')
+      .map((c) => ({ ...c, items: c.items.filter((i) => i.active) }))
+      .filter((c) => c.items.length > 0)
+  );
 
   const activePlaylist = computed(() => {
     const items = [...playlist.value]
@@ -519,20 +608,24 @@ export const useSignageStore = defineStore('signage', () => {
     persistAndBroadcast();
   }
 
-  function addStepPrice(label: string, price: number) {
+  function addCategoryItem(categoryId: string, label: string, price: number, subtitle = '') {
+    const cat = priceCategories.value.find((c) => c.id === categoryId);
     const trimmed = label.trim();
-    if (!trimmed) return;
-    stepPrices.value.push({
-      id: `step-${Date.now()}`,
+    if (!cat || !trimmed) return;
+    cat.items.push({
+      id: `item-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       label: trimmed,
+      subtitle: subtitle.trim() || undefined,
       price: Math.max(0, Math.round(price)),
       active: true,
     });
     persistAndBroadcast();
   }
 
-  function deleteStepPrice(id: string) {
-    stepPrices.value = stepPrices.value.filter((p) => p.id !== id);
+  function deleteCategoryItem(categoryId: string, itemId: string) {
+    const cat = priceCategories.value.find((c) => c.id === categoryId);
+    if (!cat) return;
+    cat.items = cat.items.filter((i) => i.id !== itemId);
     persistAndBroadcast();
   }
 
@@ -553,13 +646,15 @@ export const useSignageStore = defineStore('signage', () => {
       }
     });
 
-    stepPrices.value.forEach((item) => {
-      if (!item.posProductoId) return;
-      const prod = pos.productos.find((p) => p.id === item.posProductoId);
-      if (prod && prod.precio !== item.price) {
-        item.price = prod.precio;
-        updated++;
-      }
+    priceCategories.value.forEach((cat) => {
+      cat.items.forEach((item) => {
+        if (!item.posProductoId) return;
+        const prod = pos.productos.find((p) => p.id === item.posProductoId);
+        if (prod && prod.precio !== item.price) {
+          item.price = prod.precio;
+          updated++;
+        }
+      });
     });
 
     if (updated > 0) {
@@ -684,14 +779,15 @@ export const useSignageStore = defineStore('signage', () => {
     columns,
     flavors,
     weightPrices,
-    stepPrices,
+    priceCategories,
     playlist,
     settings,
     lastUpdatedAt,
     mediaVersion,
     activeFlavorsCount,
     activeWeightPrices,
-    activeStepPrices,
+    activeLeftCategories,
+    activeRightCategories,
     activePlaylist,
     getFlavorsByColumn,
     toggleFlavor,
@@ -704,8 +800,8 @@ export const useSignageStore = defineStore('signage', () => {
     saveChanges,
     addWeightPrice,
     deleteWeightPrice,
-    addStepPrice,
-    deleteStepPrice,
+    addCategoryItem,
+    deleteCategoryItem,
     syncPricesFromPos,
     addMediaFile,
     addNativeSlide,
