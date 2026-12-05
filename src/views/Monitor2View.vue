@@ -2,6 +2,7 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useSignageStore } from '@/stores/signage';
 import { getMediaBlob } from '@/services/mediaDb';
+import type { PriceCategory } from '@/types/signage';
 import AnimatedBackground from '@/components/signage/AnimatedBackground.vue';
 import KopitosLogo from '@/components/signage/KopitosLogo.vue';
 import NativePromoCard from '@/components/signage/NativePromoCard.vue';
@@ -14,22 +15,119 @@ const blobUrls = ref<Record<string, string>>({});
 let slideTimer: ReturnType<typeof setTimeout> | null = null;
 
 const activeSlides = computed(() => signage.activePlaylist);
-const hasRightCategories = computed(() => signage.activeRightCategories.length > 0);
 
-const totalRightRows = computed(() =>
-  signage.activeRightCategories.reduce((acc, cat) => acc + cat.items.length, 0)
+// Todas las categorías activas con al menos 1 producto visible
+const allActiveCategories = computed<PriceCategory[]>(() =>
+  signage.priceCategories
+    .filter((c) => c.active)
+    .map((c) => ({ ...c, items: c.items.filter((i) => i.active) }))
+    .filter((c) => c.items.length > 0)
 );
 
-// Escala dinámica para la columna derecha de precios (Copas, Palitos, Envasados, Extras)
-const rightItemFontSize = computed(() => {
-  if (totalRightRows.value <= 12) return 'min(2.05vw, 3.65vh)';
-  if (totalRightRows.value <= 15) return 'min(1.88vw, 3.32vh)';
+const totalExtraItems = computed(() =>
+  allActiveCategories.value.reduce((acc, c) => acc + c.items.length, 0)
+);
+
+// Peso visual aproximado de cada bloque para repartir columnas de forma equilibrada
+function categoryVisualWeight(cat: PriceCategory): number {
+  const subtitleBonus = cat.items.filter((i) => Boolean(i.subtitle)).length * 0.45;
+  return cat.items.length + 1.15 + subtitleBonus;
+}
+
+const potesVisualWeight = computed(() =>
+  Math.max(0, signage.activeWeightPrices.length) * 1.85 + (signage.activeWeightPrices.length > 0 ? 1.1 : 0)
+);
+
+/**
+ * Auto-ordenamiento inteligente:
+ * - Si hay 6 ítems extra o menos (ej. Bochas + Malteada + Baño de chocolate),
+ *   apila TODO prolijo en 1 sola columna (46%) y agranda la zona de videos/promos (54%).
+ * - Si hay más de 6 ítems extra, reparte automáticamente las categorías en 2 columnas
+ *   minimizando la diferencia de altura para que nunca quede un hueco vacío.
+ */
+const layoutColumns = computed(() => {
+  const cats = allActiveCategories.value;
+  if (cats.length === 0) {
+    return { twoColumns: false, colA: [] as PriceCategory[], colB: [] as PriceCategory[] };
+  }
+
+  const singleColumnTotalWeight =
+    potesVisualWeight.value + cats.reduce((acc, c) => acc + categoryVisualWeight(c), 0);
+
+  if (totalExtraItems.value <= 6 && singleColumnTotalWeight <= 18.5) {
+    return { twoColumns: false, colA: cats, colB: [] as PriceCategory[] };
+  }
+
+  // Buscar el punto de corte k (respetando el orden) que deje ambas columnas lo más parejas posible
+  let bestK = 0;
+  let bestDiff = Number.POSITIVE_INFINITY;
+
+  for (let k = 0; k < cats.length; k++) {
+    const leftCats = cats.slice(0, k);
+    const rightCats = cats.slice(k);
+    if (rightCats.length === 0) continue;
+
+    const leftWeight =
+      potesVisualWeight.value + leftCats.reduce((acc, c) => acc + categoryVisualWeight(c), 0);
+    const rightWeight = rightCats.reduce((acc, c) => acc + categoryVisualWeight(c), 0);
+    const diff = Math.abs(leftWeight - rightWeight);
+
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestK = k;
+    }
+  }
+
+  return {
+    twoColumns: true,
+    colA: cats.slice(0, bestK),
+    colB: cats.slice(bestK),
+  };
+});
+
+const hasTwoColumns = computed(() => layoutColumns.value.twoColumns);
+
+const colAItemsCount = computed(() =>
+  layoutColumns.value.colA.reduce((acc, c) => acc + c.items.length, 0)
+);
+
+const colBItemsCount = computed(() =>
+  layoutColumns.value.colB.reduce((acc, c) => acc + c.items.length, 0)
+);
+
+// Tipografía adaptable según densidad de cada columna
+const weightPriceFontSize = computed(() => {
+  if (!hasTwoColumns.value) {
+    return colAItemsCount.value <= 4 ? 'min(4.4vw, 7.8vh)' : 'min(3.85vw, 6.8vh)';
+  }
+  return colAItemsCount.value <= 4 ? 'min(3.55vw, 6.25vh)' : 'min(3.15vw, 5.5vh)';
+});
+
+const weightLabelFontSize = computed(() => {
+  if (!hasTwoColumns.value) {
+    return colAItemsCount.value <= 4 ? 'min(2.15vw, 3.8vh)' : 'min(1.9vw, 3.35vh)';
+  }
+  return 'min(1.8vw, 3.15vh)';
+});
+
+const colAItemFontSize = computed(() => {
+  if (!hasTwoColumns.value) {
+    return colAItemsCount.value <= 4 ? 'min(2.2vw, 3.85vh)' : 'min(1.95vw, 3.4vh)';
+  }
+  return colAItemsCount.value <= 4 ? 'min(2.05vw, 3.6vh)' : 'min(1.8vw, 3.15vh)';
+});
+
+const colBItemFontSize = computed(() => {
+  if (colBItemsCount.value <= 7) return 'min(2.25vw, 3.95vh)';
+  if (colBItemsCount.value <= 11) return 'min(2.02vw, 3.55vh)';
+  if (colBItemsCount.value <= 15) return 'min(1.85vw, 3.28vh)';
   return 'min(1.62vw, 2.85vh)';
 });
 
-const rightPriceFontSize = computed(() => {
-  if (totalRightRows.value <= 12) return 'min(1.92vw, 3.4vh)';
-  if (totalRightRows.value <= 15) return 'min(1.75vw, 3.1vh)';
+const colBPriceFontSize = computed(() => {
+  if (colBItemsCount.value <= 7) return 'min(2.15vw, 3.75vh)';
+  if (colBItemsCount.value <= 11) return 'min(1.92vw, 3.38vh)';
+  if (colBItemsCount.value <= 15) return 'min(1.74vw, 3.08vh)';
   return 'min(1.52vw, 2.68vh)';
 });
 
@@ -190,25 +288,29 @@ onUnmounted(() => {
         <KopitosLogo size="sm" />
       </header>
 
-      <!-- CUERPO: PRECIOS (62% en 2 columnas si hay categorías extra, o 46%) + MULTIMEDIA (38% o 54%) -->
+      <!-- CUERPO AUTO-BALANCEADO: 1 columna (46% precios / 54% media) o 2 columnas (62% precios / 38% media) -->
       <section class="flex-1 min-h-0 flex gap-[1.3vw] pt-[0.4vh] pb-[0.7vh]">
         <!-- ZONA DE PRECIOS -->
         <div
           :class="[
             'h-full min-h-0 flex gap-[1.1vw]',
-            hasRightCategories ? 'w-[62%]' : 'w-[46%]',
+            hasTwoColumns ? 'w-[62%]' : 'w-[46%]',
           ]"
         >
-          <!-- SUB-COLUMNA 1: POTES POR PESO + CUCURUCHO/VASITO + MALTEADAS -->
+          <!-- COLUMNA A: POTES POR PESO + categorías asignadas automáticamente -->
           <div
             :class="[
-              'h-full min-h-0 flex flex-col gap-[1.1vh]',
-              hasRightCategories ? 'w-[51%]' : 'w-full',
+              'h-full min-h-0 flex flex-col gap-[1vh]',
+              hasTwoColumns ? 'w-[51%]' : 'w-full',
             ]"
           >
             <!-- POTES POR PESO -->
-            <div class="flex-[1.35] min-h-0 rounded-3xl border-2 border-[#F776D4]/85 bg-black/[0.08] px-[1.25vw] py-[1.1vh] flex flex-col">
-              <div class="shrink-0 flex items-center justify-between pb-[0.55vh]">
+            <div
+              v-if="signage.activeWeightPrices.length > 0"
+              class="min-h-0 rounded-3xl border-2 border-[#F776D4]/85 bg-black/[0.08] px-[1.3vw] py-[1vh] flex flex-col"
+              :style="{ flex: `${Math.max(potesVisualWeight, 4)} 1 0%` }"
+            >
+              <div class="shrink-0 flex items-center justify-between pb-[0.5vh]">
                 <span
                   class="font-extrabold uppercase tracking-[0.1em] text-[#F776D4]"
                   style="font-size: min(1.22vw, 2.15vh);"
@@ -222,19 +324,19 @@ onUnmounted(() => {
                 <div
                   v-for="(item, idx) in signage.activeWeightPrices"
                   :key="item.id"
-                  class="flex-1 flex items-center justify-between gap-2 py-[0.35vh] min-h-0"
+                  class="flex-1 flex items-center justify-between gap-2 py-[0.3vh] min-h-0"
                   :class="idx < signage.activeWeightPrices.length - 1 ? 'border-b border-white/20' : ''"
                 >
                   <div class="flex flex-col justify-center gap-[0.35vh] min-w-0">
                     <div class="flex items-center gap-[0.45vw]">
                       <span
-                        class="font-signage-ui font-black uppercase tracking-wide rounded-xl px-[0.8vw] py-[0.32vh] leading-none shrink-0"
+                        class="font-signage-ui font-black uppercase tracking-wide rounded-xl px-[0.85vw] py-[0.32vh] leading-none shrink-0"
                         :class="[
                           item.accent === 'pink-solid' && 'bg-[#F776D4] text-[#05362B] shadow-md',
                           item.accent === 'white-outline' && 'border-2 border-white/90 text-white',
                           item.accent === 'pink-outline' && 'border-2 border-[#F776D4] text-[#F776D4]',
                         ]"
-                        :style="{ fontSize: hasRightCategories ? 'min(1.85vw, 3.25vh)' : 'min(2.35vw, 4.15vh)' }"
+                        :style="{ fontSize: weightLabelFontSize }"
                       >
                         {{ item.label }}
                       </span>
@@ -250,7 +352,7 @@ onUnmounted(() => {
 
                     <span
                       class="text-white/90 font-bold signage-text-shadow leading-tight truncate"
-                      :style="{ fontSize: hasRightCategories ? 'min(1.12vw, 1.98vh)' : 'min(1.4vw, 2.45vh)' }"
+                      :style="{ fontSize: hasTwoColumns ? 'min(1.12vw, 1.98vh)' : 'min(1.28vw, 2.25vh)' }"
                     >
                       {{ item.subtitle }}
                     </span>
@@ -258,7 +360,7 @@ onUnmounted(() => {
 
                   <div
                     class="font-signage-brand font-bold text-white signage-price-shadow animate-price-glow leading-none tracking-tight tabular-nums text-right shrink-0"
-                    :style="{ fontSize: hasRightCategories ? 'min(3.55vw, 6.25vh)' : 'min(4.65vw, 8.2vh)' }"
+                    :style="{ fontSize: weightPriceFontSize }"
                   >
                     {{ formatPrice(item.price) }}
                   </div>
@@ -266,73 +368,17 @@ onUnmounted(() => {
               </div>
             </div>
 
-            <!-- CATEGORÍAS IZQUIERDAS (CUCURUCHO / VASITO + MALTEADAS) -->
+            <!-- CATEGORÍAS EN COLUMNA A -->
             <div
-              v-for="cat in signage.activeLeftCategories"
+              v-for="cat in layoutColumns.colA"
               :key="cat.id"
-              :class="[
-                'rounded-3xl border border-white/25 bg-black/[0.08] px-[1.25vw] py-[1vh] flex flex-col min-h-0',
-                cat.items.length >= 3 ? 'flex-1' : 'shrink-0',
-              ]"
+              class="rounded-3xl border border-white/25 bg-black/[0.08] px-[1.3vw] py-[0.85vh] flex flex-col min-h-0"
+              :style="{ flex: `${categoryVisualWeight(cat)} 1 0%` }"
             >
-              <div class="shrink-0 flex items-center justify-between pb-[0.45vh]">
-                <span
-                  class="font-extrabold uppercase tracking-[0.1em] text-[#F776D4]"
-                  style="font-size: min(1.16vw, 2.05vh);"
-                >
-                  {{ cat.title }}
-                </span>
-                <span class="h-[1px] flex-1 ml-3 bg-white/15" />
-              </div>
-
-              <div class="flex-1 min-h-0 flex flex-col justify-between">
-                <div
-                  v-for="(item, idx) in cat.items"
-                  :key="item.id"
-                  class="flex items-center justify-between gap-2 py-[0.35vh]"
-                  :class="idx < cat.items.length - 1 ? 'border-b border-white/[0.15]' : ''"
-                >
-                  <div class="min-w-0 flex flex-col">
-                    <span
-                      class="font-signage-flavor font-extrabold text-white signage-text-shadow leading-none truncate tracking-[0.015em]"
-                      style="font-size: min(2.15vw, 3.8vh);"
-                    >
-                      {{ item.label }}
-                    </span>
-                    <span
-                      v-if="item.subtitle"
-                      class="text-white/80 font-semibold leading-tight truncate mt-[0.25vh]"
-                      style="font-size: min(0.95vw, 1.65vh);"
-                    >
-                      {{ item.subtitle }}
-                    </span>
-                  </div>
-                  <span
-                    class="font-signage-brand font-bold text-white signage-text-shadow leading-none tabular-nums shrink-0"
-                    style="font-size: min(2.2vw, 3.85vh);"
-                  >
-                    {{ formatPrice(item.price) }}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- SUB-COLUMNA 2: COPAS, PALITOS, ENVASADOS, EXTRAS -->
-          <div
-            v-if="hasRightCategories"
-            class="w-[49%] h-full min-h-0 flex flex-col gap-[0.95vh]"
-          >
-            <div
-              v-for="cat in signage.activeRightCategories"
-              :key="cat.id"
-              class="rounded-2xl border border-white/25 bg-black/[0.08] px-[1.15vw] py-[0.75vh] flex flex-col min-h-0"
-              :style="{ flex: `${Math.max(cat.items.length, 2)} 1 0%` }"
-            >
-              <div class="shrink-0 flex items-center justify-between pb-[0.35vh]">
+              <div class="shrink-0 flex items-center justify-between pb-[0.4vh]">
                 <span
                   class="font-extrabold uppercase tracking-[0.1em] text-[#F776D4] leading-none"
-                  style="font-size: min(1.1vw, 1.92vh);"
+                  style="font-size: min(1.16vw, 2.02vh);"
                 >
                   {{ cat.title }}
                 </span>
@@ -343,18 +389,81 @@ onUnmounted(() => {
                 <div
                   v-for="(item, idx) in cat.items"
                   :key="item.id"
-                  class="flex items-center justify-between gap-2 min-h-0 py-[0.12vh]"
-                  :class="idx < cat.items.length - 1 ? 'border-b border-white/[0.12]' : ''"
+                  class="flex items-center justify-between gap-2 py-[0.22vh] min-h-0"
+                  :class="idx < cat.items.length - 1 ? 'border-b border-white/[0.15]' : ''"
                 >
-                  <span
-                    class="font-signage-flavor font-extrabold text-white signage-text-shadow leading-none truncate tracking-[0.015em]"
-                    :style="{ fontSize: rightItemFontSize }"
-                  >
-                    {{ item.label }}
-                  </span>
+                  <div class="min-w-0 flex flex-col">
+                    <span
+                      class="font-signage-flavor font-extrabold text-white signage-text-shadow leading-none truncate tracking-[0.015em]"
+                      :style="{ fontSize: colAItemFontSize }"
+                    >
+                      {{ item.label }}
+                    </span>
+                    <span
+                      v-if="item.subtitle"
+                      class="text-white/80 font-semibold leading-tight truncate mt-[0.2vh]"
+                      style="font-size: min(0.95vw, 1.65vh);"
+                    >
+                      {{ item.subtitle }}
+                    </span>
+                  </div>
                   <span
                     class="font-signage-brand font-bold text-white signage-text-shadow leading-none tabular-nums shrink-0"
-                    :style="{ fontSize: rightPriceFontSize }"
+                    :style="{ fontSize: colAItemFontSize }"
+                  >
+                    {{ formatPrice(item.price) }}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- COLUMNA B: solo aparece automáticamente cuando hay suficientes productos para equilibrar -->
+          <div
+            v-if="hasTwoColumns"
+            class="w-[49%] h-full min-h-0 flex flex-col gap-[0.95vh]"
+          >
+            <div
+              v-for="cat in layoutColumns.colB"
+              :key="cat.id"
+              class="rounded-2xl border border-white/25 bg-black/[0.08] px-[1.15vw] py-[0.75vh] flex flex-col min-h-0"
+              :style="{ flex: `${categoryVisualWeight(cat)} 1 0%` }"
+            >
+              <div class="shrink-0 flex items-center justify-between pb-[0.35vh]">
+                <span
+                  class="font-extrabold uppercase tracking-[0.1em] text-[#F776D4] leading-none"
+                  style="font-size: min(1.12vw, 1.95vh);"
+                >
+                  {{ cat.title }}
+                </span>
+                <span class="h-[1px] flex-1 ml-3 bg-white/15" />
+              </div>
+
+              <div class="flex-1 min-h-0 flex flex-col justify-around">
+                <div
+                  v-for="(item, idx) in cat.items"
+                  :key="item.id"
+                  class="flex items-center justify-between gap-2 min-h-0 py-[0.15vh]"
+                  :class="idx < cat.items.length - 1 ? 'border-b border-white/[0.12]' : ''"
+                >
+                  <div class="min-w-0 flex flex-col">
+                    <span
+                      class="font-signage-flavor font-extrabold text-white signage-text-shadow leading-none truncate tracking-[0.015em]"
+                      :style="{ fontSize: colBItemFontSize }"
+                    >
+                      {{ item.label }}
+                    </span>
+                    <span
+                      v-if="item.subtitle"
+                      class="text-white/80 font-semibold leading-tight truncate mt-[0.2vh]"
+                      style="font-size: min(0.9vw, 1.55vh);"
+                    >
+                      {{ item.subtitle }}
+                    </span>
+                  </div>
+                  <span
+                    class="font-signage-brand font-bold text-white signage-text-shadow leading-none tabular-nums shrink-0"
+                    :style="{ fontSize: colBPriceFontSize }"
                   >
                     {{ formatPrice(item.price) }}
                   </span>
@@ -367,8 +476,8 @@ onUnmounted(() => {
         <!-- BLOQUE DERECHO: ZONA MULTIMEDIA / VIDEOS / FLYERS / PROMOS -->
         <div
           :class="[
-            'h-full relative rounded-3xl border-[3px] border-[#F776D4] overflow-hidden shadow-[0_18px_45px_rgba(3,28,22,0.45)] bg-[#05362B]',
-            hasRightCategories ? 'w-[38%]' : 'w-[54%]',
+            'h-full relative rounded-3xl border-[3px] border-[#F776D4] overflow-hidden shadow-[0_18px_45px_rgba(3,28,22,0.45)] bg-[#05362B] transition-all duration-300',
+            hasTwoColumns ? 'w-[38%]' : 'w-[54%]',
           ]"
         >
           <Transition name="slide-fade" mode="out-in">
