@@ -10,12 +10,19 @@ import type {
   SignageSettings,
   SignageStateSnapshot,
 } from '@/types/signage';
-import { deleteMediaBlob, saveMediaBlob } from '@/services/mediaDb';
+import { deleteMediaBlob } from '@/services/mediaDb';
+import {
+  deleteCloudMedia,
+  saveSignageConfigToCloud,
+  subscribeSignageConfig,
+  uploadCloudMedia,
+} from '@/services/signageCloud';
 import { usePosStore } from '@/stores/pos';
 
 const STORAGE_KEY = 'kopitos_signage_config_v1';
 const BROADCAST_CHANNEL_NAME = 'kopitos_signage_sync_v1';
 const SCHEMA_VERSION = 3;
+const CLIENT_ID = `client-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
 function createDefaultColumns(): ColumnConfig[] {
   return [
@@ -214,6 +221,8 @@ function createDefaultSettings(): SignageSettings {
       colorMode: 'white',
       scale: 1,
     },
+    adminPin: '1234',
+    adminPinEnabled: true,
     outOfStockMode: 'hide',
     showColumnHeaders: true,
     showPinkDots: true,
@@ -292,10 +301,15 @@ export const useSignageStore = defineStore('signage', () => {
   const settings = ref<SignageSettings>(createDefaultSettings());
   const lastUpdatedAt = ref<number>(Date.now());
   const mediaVersion = ref<number>(1);
+  const cloudStatus = ref<'connecting' | 'connected' | 'saving' | 'offline' | 'error'>('connecting');
+  const cloudErrorMessage = ref<string | null>(null);
+  const cloudInitialized = ref<boolean>(false);
 
   let channel: BroadcastChannel | null = null;
   let initialized = false;
   let applyingRemote = false;
+  let cloudSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  let localWritePendingUntil = 0;
 
   function buildSnapshot(): SignageStateSnapshot {
     return {
@@ -351,9 +365,24 @@ export const useSignageStore = defineStore('signage', () => {
     }
   }
 
-  function persistAndBroadcast(mediaChanged = false) {
+  async function pushToCloudNow() {
+    cloudStatus.value = 'saving';
+    cloudErrorMessage.value = null;
+    try {
+      await saveSignageConfigToCloud(buildSnapshot(), CLIENT_ID);
+      cloudStatus.value = 'connected';
+    } catch (err) {
+      console.error('[SignageStore] Error guardando en Firestore:', err);
+      cloudStatus.value = navigator.onLine ? 'error' : 'offline';
+      cloudErrorMessage.value =
+        err instanceof Error ? err.message : 'No se pudo sincronizar con la nube';
+    }
+  }
+
+  function persistAndBroadcast(mediaChanged = false, immediateCloud = false) {
     if (applyingRemote) return;
     lastUpdatedAt.value = Date.now();
+    localWritePendingUntil = Date.now() + 1800;
     if (mediaChanged) {
       mediaVersion.value++;
     }
@@ -375,6 +404,22 @@ export const useSignageStore = defineStore('signage', () => {
       } catch (err) {
         console.warn('No se pudo emitir por BroadcastChannel:', err);
       }
+    }
+
+    // Sincronizar con la nube (Firestore) para todos los dispositivos
+    if (cloudSaveTimer) {
+      clearTimeout(cloudSaveTimer);
+      cloudSaveTimer = null;
+    }
+
+    if (immediateCloud) {
+      void pushToCloudNow();
+    } else {
+      cloudStatus.value = 'saving';
+      cloudSaveTimer = setTimeout(() => {
+        cloudSaveTimer = null;
+        void pushToCloudNow();
+      }, 260);
     }
   }
 
@@ -463,6 +508,64 @@ export const useSignageStore = defineStore('signage', () => {
           console.warn('Error sincronizando evento storage:', err);
         }
       }
+    });
+
+    // 4. Sincronización en tiempo real con Firebase Firestore (UNA SOLA VERSIÓN para todos los dispositivos)
+    void subscribeSignageConfig(
+      (remoteSnapshot, fromCache) => {
+        cloudInitialized.value = true;
+        cloudStatus.value = fromCache && !navigator.onLine ? 'offline' : 'connected';
+        cloudErrorMessage.value = null;
+
+        if (!remoteSnapshot) {
+          // Primera vez que se conecta: subir la configuración inicial a la nube
+          if (!fromCache) {
+            void pushToCloudNow();
+          }
+          return;
+        }
+
+        const remoteWithWriter = remoteSnapshot as Partial<SignageStateSnapshot> & {
+          lastWriterId?: string;
+        };
+
+        // Ignorar eco inmediato de nuestra propia escritura mientras el usuario sigue escribiendo
+        if (
+          remoteWithWriter.lastWriterId === CLIENT_ID &&
+          Date.now() < localWritePendingUntil &&
+          (remoteSnapshot.updatedAt || 0) <= lastUpdatedAt.value
+        ) {
+          return;
+        }
+
+        const prevPlaylistJson = JSON.stringify(playlist.value);
+        applySnapshot(remoteSnapshot);
+
+        // Guardar también en localStorage como caché instantáneo de respaldo
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(buildSnapshot()));
+        } catch {
+          // Ignorar cuota local si el navegador está restringido
+        }
+
+        if (JSON.stringify(playlist.value) !== prevPlaylistJson) {
+          mediaVersion.value++;
+        }
+      },
+      (err) => {
+        cloudInitialized.value = true;
+        cloudStatus.value = navigator.onLine ? 'error' : 'offline';
+        cloudErrorMessage.value = err.message;
+      }
+    );
+
+    window.addEventListener('online', () => {
+      if (cloudStatus.value === 'offline') {
+        cloudStatus.value = 'connected';
+      }
+    });
+    window.addEventListener('offline', () => {
+      cloudStatus.value = 'offline';
     });
   }
 
@@ -663,8 +766,12 @@ export const useSignageStore = defineStore('signage', () => {
     return updated;
   }
 
-  // Acciones de Multimedia / Playlist
-  async function addMediaFile(file: File, durationSec = 8): Promise<MediaPlaylistItem> {
+  // Acciones de Multimedia / Playlist (Nube + Caché local)
+  async function addMediaFile(
+    file: File,
+    durationSec = 8,
+    onProgress?: (pct: number) => void
+  ): Promise<MediaPlaylistItem> {
     const isVideo = file.type.startsWith('video/');
     const isImage = file.type.startsWith('image/');
     if (!isVideo && !isImage) {
@@ -673,7 +780,9 @@ export const useSignageStore = defineStore('signage', () => {
 
     const id = `media-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const blobKey = `blob-${id}`;
-    await saveMediaBlob(blobKey, file);
+
+    // Subir a la nube (Firestore) + cachear localmente en IndexedDB
+    const uploaded = await uploadCloudMedia(id, file, onProgress);
 
     const maxOrder = playlist.value.reduce((acc, item) => Math.max(acc, item.order), -1);
     const newItem: MediaPlaylistItem = {
@@ -684,13 +793,35 @@ export const useSignageStore = defineStore('signage', () => {
       durationSec: Math.max(2, Math.round(durationSec)),
       order: maxOrder + 1,
       mediaBlobKey: blobKey,
-      mimeType: file.type,
-      fileSizeBytes: file.size,
+      cloudMediaId: id,
+      mimeType: uploaded.mimeType,
+      fileSizeBytes: uploaded.sizeBytes,
     };
 
     playlist.value.push(newItem);
-    persistAndBroadcast(true);
+    persistAndBroadcast(true, true);
     return newItem;
+  }
+
+  function addRemoteMediaUrl(
+    url: string,
+    type: 'video' | 'image',
+    title: string,
+    durationSec = 8
+  ) {
+    const cleanUrl = url.trim();
+    if (!cleanUrl) return;
+    const maxOrder = playlist.value.reduce((acc, item) => Math.max(acc, item.order), -1);
+    playlist.value.push({
+      id: `url-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      type,
+      title: title.trim() || (type === 'video' ? 'Video promocional (URL)' : 'Flyer promocional (URL)'),
+      active: true,
+      durationSec: Math.max(2, Math.round(durationSec)),
+      order: maxOrder + 1,
+      remoteUrl: cleanUrl,
+    });
+    persistAndBroadcast(true, true);
   }
 
   function addNativeSlide(title: string, tag: string, subtitle: string, cta: string) {
@@ -698,12 +829,12 @@ export const useSignageStore = defineStore('signage', () => {
     playlist.value.push({
       id: `native-${Date.now()}`,
       type: 'native',
-      title: title.trim() || 'Placa Kopito\'s',
+      title: title.trim() || "Placa Kopito's",
       active: true,
       durationSec: 8,
       order: maxOrder + 1,
       nativeSlide: {
-        tag: tag.trim() || 'ESPECIAL KOPITO\'S',
+        tag: tag.trim() || "ESPECIAL KOPITO'S",
         title: title.trim() || 'Helado Artesanal Todos los Días',
         subtitle: subtitle.trim() || 'Elaborado con ingredientes seleccionados',
         cta: cta.trim() || '¡PROBALOS!',
@@ -711,7 +842,7 @@ export const useSignageStore = defineStore('signage', () => {
         icon: 'star',
       },
     });
-    persistAndBroadcast(true);
+    persistAndBroadcast(true, true);
   }
 
   async function removePlaylistItem(id: string) {
@@ -723,13 +854,16 @@ export const useSignageStore = defineStore('signage', () => {
         console.warn('No se pudo eliminar blob de IndexedDB:', err);
       }
     }
+    if (target?.cloudMediaId) {
+      await deleteCloudMedia(target.cloudMediaId);
+    }
     playlist.value = playlist.value.filter((i) => i.id !== id);
     playlist.value
       .sort((a, b) => a.order - b.order)
       .forEach((item, idx) => {
         item.order = idx;
       });
-    persistAndBroadcast(true);
+    persistAndBroadcast(true, true);
   }
 
   function movePlaylistItem(id: string, direction: 'up' | 'down') {
@@ -784,6 +918,9 @@ export const useSignageStore = defineStore('signage', () => {
     settings,
     lastUpdatedAt,
     mediaVersion,
+    cloudStatus,
+    cloudErrorMessage,
+    cloudInitialized,
     activeFlavorsCount,
     activeWeightPrices,
     activeLeftCategories,
@@ -804,11 +941,13 @@ export const useSignageStore = defineStore('signage', () => {
     deleteCategoryItem,
     syncPricesFromPos,
     addMediaFile,
+    addRemoteMediaUrl,
     addNativeSlide,
     removePlaylistItem,
     movePlaylistItem,
     exportConfigJson,
     importConfigJson,
     resetToDefaults,
+    pushToCloudNow,
   };
 });

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useSignageStore } from '@/stores/signage';
-import { getMediaBlob } from '@/services/mediaDb';
-import type { PriceCategory } from '@/types/signage';
+import { resolveCloudMediaBlob } from '@/services/signageCloud';
+import type { MediaPlaylistItem, PriceCategory } from '@/types/signage';
 import AnimatedBackground from '@/components/signage/AnimatedBackground.vue';
 import KopitosLogo from '@/components/signage/KopitosLogo.vue';
 import NativePromoCard from '@/components/signage/NativePromoCard.vue';
@@ -141,6 +141,12 @@ function formatPrice(val: number): string {
   return '$' + Math.round(val || 0).toLocaleString('es-AR');
 }
 
+function getSlideMediaSrc(slide: MediaPlaylistItem): string | null {
+  if (slide.remoteUrl) return slide.remoteUrl;
+  const key = slide.mediaBlobKey || (slide.cloudMediaId ? `blob-${slide.cloudMediaId}` : '');
+  return key ? blobUrls.value[key] || null : null;
+}
+
 function revokeAllBlobUrls() {
   Object.values(blobUrls.value).forEach((url) => {
     URL.revokeObjectURL(url);
@@ -149,29 +155,32 @@ function revokeAllBlobUrls() {
 }
 
 async function hydrateMediaUrls() {
-  const neededKeys = new Set<string>();
+  const needed = new Map<string, { cloudMediaId?: string; localBlobKey?: string }>();
   for (const item of activeSlides.value) {
-    if ((item.type === 'video' || item.type === 'image') && item.mediaBlobKey) {
-      neededKeys.add(item.mediaBlobKey);
+    if ((item.type === 'video' || item.type === 'image') && !item.remoteUrl) {
+      const key = item.mediaBlobKey || (item.cloudMediaId ? `blob-${item.cloudMediaId}` : '');
+      if (key) {
+        needed.set(key, { cloudMediaId: item.cloudMediaId, localBlobKey: item.mediaBlobKey });
+      }
     }
   }
 
   for (const key of Object.keys(blobUrls.value)) {
-    if (!neededKeys.has(key)) {
+    if (!needed.has(key)) {
       URL.revokeObjectURL(blobUrls.value[key]);
       delete blobUrls.value[key];
     }
   }
 
-  for (const key of neededKeys) {
+  for (const [key, refInfo] of needed.entries()) {
     if (!blobUrls.value[key]) {
       try {
-        const blob = await getMediaBlob(key);
+        const blob = await resolveCloudMediaBlob(refInfo.cloudMediaId, refInfo.localBlobKey);
         if (blob) {
           blobUrls.value[key] = URL.createObjectURL(blob);
         }
       } catch (err) {
-        console.warn('Error cargando archivo multimedia desde IndexedDB:', key, err);
+        console.warn('Error cargando archivo multimedia:', key, err);
       }
     }
   }
@@ -195,7 +204,7 @@ function scheduleCurrentSlide() {
   if (!slide) return;
 
   if (slide.type === 'video') {
-    if (slide.mediaBlobKey && !blobUrls.value[slide.mediaBlobKey]) {
+    if (!getSlideMediaSrc(slide)) {
       slideTimer = setTimeout(nextSlide, 4000);
     }
     return;
@@ -488,8 +497,8 @@ onUnmounted(() => {
             >
               <!-- 1. VIDEO PROMOCIONAL -->
               <video
-                v-if="currentSlide.type === 'video' && currentSlide.mediaBlobKey && blobUrls[currentSlide.mediaBlobKey]"
-                :src="blobUrls[currentSlide.mediaBlobKey]"
+                v-if="currentSlide.type === 'video' && getSlideMediaSrc(currentSlide)"
+                :src="getSlideMediaSrc(currentSlide) || undefined"
                 autoplay
                 muted
                 playsinline
@@ -501,8 +510,8 @@ onUnmounted(() => {
 
               <!-- 2. IMAGEN / FLYER PROMOCIONAL -->
               <img
-                v-else-if="currentSlide.type === 'image' && currentSlide.mediaBlobKey && blobUrls[currentSlide.mediaBlobKey]"
-                :src="blobUrls[currentSlide.mediaBlobKey]"
+                v-else-if="currentSlide.type === 'image' && getSlideMediaSrc(currentSlide)"
+                :src="getSlideMediaSrc(currentSlide) || undefined"
                 :alt="currentSlide.title"
                 class="w-full h-full object-cover"
               />

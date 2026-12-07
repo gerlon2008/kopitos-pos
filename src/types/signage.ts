@@ -91,8 +91,12 @@ export interface MediaPlaylistItem {
   /** Duración en segundos para imágenes o placas nativas (los videos avanzan al finalizar) */
   durationSec: number;
   order: number;
-  /** Clave del archivo guardado en IndexedDB (solo para video e image) */
+  /** Clave local de caché en IndexedDB */
   mediaBlobKey?: string;
+  /** ID del archivo guardado en la nube (Firestore signage_media) */
+  cloudMediaId?: string;
+  /** URL pública directa (si el usuario pegó un link de imagen/video o Firebase Storage) */
+  remoteUrl?: string;
   mimeType?: string;
   fileSizeBytes?: number;
   /** Configuración de placa nativa (cuando type === 'native') */
@@ -107,6 +111,8 @@ export interface SignageSettings {
   seasonalSnowAccumulation: boolean;
   showHolidayLogoAccent: boolean;
   customLogo: CustomLogoConfig;
+  adminPin: string;
+  adminPinEnabled: boolean;
   outOfStockMode: OutOfStockMode;
   showColumnHeaders: boolean;
   showPinkDots: boolean;

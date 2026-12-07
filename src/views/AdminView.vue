@@ -23,15 +23,22 @@ import {
   Image as ImageIcon,
   Video as VideoIcon,
   LayoutTemplate,
+  Lock,
+  Unlock,
+  Cloud,
+  CloudOff,
+  Link2,
 } from 'lucide-vue-next';
 import { useSignageStore } from '@/stores/signage';
-import { getMediaBlob } from '@/services/mediaDb';
-import type { BgIntensity, ColumnNumber, SeasonalTheme } from '@/types/signage';
+import { resolveCloudMediaBlob } from '@/services/signageCloud';
+import type { BgIntensity, ColumnNumber, MediaPlaylistItem, SeasonalTheme } from '@/types/signage';
 import KopitosLogo from '@/components/signage/KopitosLogo.vue';
 import AnimatedBackground from '@/components/signage/AnimatedBackground.vue';
 import SeasonalEffects from '@/components/signage/SeasonalEffects.vue';
 
 type AdminTab = 'precios' | 'sabores' | 'media' | 'pantalla';
+
+const ADMIN_SESSION_KEY = 'kopitos_admin_unlocked_v1';
 
 const router = useRouter();
 const signage = useSignageStore();
@@ -39,6 +46,64 @@ const signage = useSignageStore();
 const activeTab = ref<AdminTab>('precios');
 const toastMessage = ref<string | null>(null);
 let toastTimeout: ReturnType<typeof setTimeout> | null = null;
+
+// --- SEGURIDAD PIN PARA /admin ---
+const pinInput = ref('');
+const pinError = ref(false);
+const sessionUnlocked = ref<boolean>(sessionStorage.getItem(ADMIN_SESSION_KEY) === '1');
+const newPinDraft = ref('');
+
+const isAdminUnlocked = computed(() => {
+  if (!signage.settings.adminPinEnabled) return true;
+  return sessionUnlocked.value;
+});
+
+function appendPinDigit(digit: string) {
+  pinError.value = false;
+  if (pinInput.value.length >= 8) return;
+  pinInput.value += digit;
+  // Auto-validar apenas coincide con el largo del PIN actual
+  const expected = (signage.settings.adminPin || '1234').trim();
+  if (pinInput.value.length === expected.length) {
+    submitPin();
+  }
+}
+
+function backspacePin() {
+  pinError.value = false;
+  pinInput.value = pinInput.value.slice(0, -1);
+}
+
+function submitPin() {
+  const expected = (signage.settings.adminPin || '1234').trim();
+  if (pinInput.value.trim() === expected) {
+    sessionUnlocked.value = true;
+    sessionStorage.setItem(ADMIN_SESSION_KEY, '1');
+    pinInput.value = '';
+    pinError.value = false;
+  } else {
+    pinError.value = true;
+    pinInput.value = '';
+  }
+}
+
+function lockAdminSession() {
+  sessionUnlocked.value = false;
+  sessionStorage.removeItem(ADMIN_SESSION_KEY);
+  pinInput.value = '';
+}
+
+function handleSaveNewPin() {
+  const clean = newPinDraft.value.replace(/\D/g, '').trim();
+  if (clean.length < 4 || clean.length > 8) {
+    showToast('El PIN debe tener entre 4 y 8 números');
+    return;
+  }
+  signage.settings.adminPin = clean;
+  signage.saveChanges();
+  newPinDraft.value = '';
+  showToast('PIN actualizado en la nube para todos los dispositivos');
+}
 
 function showToast(msg: string) {
   toastMessage.value = msg;
@@ -128,11 +193,16 @@ function commitEditFlavor(id: string) {
 // --- TAB VIDEOS Y PROMOS ---
 const uploadInput = ref<HTMLInputElement | null>(null);
 const isUploading = ref(false);
+const uploadProgress = ref(0);
 const isDraggingMedia = ref(false);
 const uploadDurationSec = ref(8);
 const previewUrls = ref<Record<string, string>>({});
 
-const newSlideTag = ref('PROMO KOPITO\'S');
+const remoteUrlInput = ref('');
+const remoteUrlTitle = ref('');
+const remoteUrlType = ref<'video' | 'image'>('video');
+
+const newSlideTag = ref("PROMO KOPITO'S");
 const newSlideTitle = ref('');
 const newSlideSubtitle = ref('');
 const newSlideCta = ref('¡PROBALO HOY!');
@@ -152,20 +222,29 @@ function formatBytes(bytes?: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function getPreviewSrc(item: MediaPlaylistItem): string | null {
+  if (item.remoteUrl) return item.remoteUrl;
+  const key = item.mediaBlobKey || (item.cloudMediaId ? `blob-${item.cloudMediaId}` : '');
+  return key ? previewUrls.value[key] || null : null;
+}
+
 async function hydratePreviews() {
-  const activeKeys = new Set<string>();
+  const activeMap = new Map<string, { cloudMediaId?: string; localBlobKey?: string }>();
   for (const item of signage.playlist) {
-    if (item.mediaBlobKey) activeKeys.add(item.mediaBlobKey);
+    if (!item.remoteUrl && (item.mediaBlobKey || item.cloudMediaId)) {
+      const key = item.mediaBlobKey || `blob-${item.cloudMediaId}`;
+      activeMap.set(key, { cloudMediaId: item.cloudMediaId, localBlobKey: item.mediaBlobKey });
+    }
   }
   for (const key of Object.keys(previewUrls.value)) {
-    if (!activeKeys.has(key)) {
+    if (!activeMap.has(key)) {
       URL.revokeObjectURL(previewUrls.value[key]);
       delete previewUrls.value[key];
     }
   }
-  for (const key of activeKeys) {
+  for (const [key, info] of activeMap.entries()) {
     if (!previewUrls.value[key]) {
-      const blob = await getMediaBlob(key);
+      const blob = await resolveCloudMediaBlob(info.cloudMediaId, info.localBlobKey);
       if (blob) {
         previewUrls.value[key] = URL.createObjectURL(blob);
       }
@@ -178,19 +257,36 @@ async function processIncomingMediaFiles(files: FileList | File[]) {
   if (list.length === 0) return;
 
   isUploading.value = true;
+  uploadProgress.value = 5;
   let added = 0;
   try {
     for (const file of list) {
-      await signage.addMediaFile(file, uploadDurationSec.value);
+      await signage.addMediaFile(file, uploadDurationSec.value, (pct) => {
+        uploadProgress.value = pct;
+      });
       added++;
     }
     await hydratePreviews();
-    showToast(`${added} archivo(s) guardados en IndexedDB y enviados al Monitor 2`);
+    showToast(`${added} archivo(s) subidos a la nube y enviados a todos los TVs`);
   } catch (err) {
     showToast(err instanceof Error ? err.message : 'Error subiendo archivo');
   } finally {
     isUploading.value = false;
+    uploadProgress.value = 0;
   }
+}
+
+function handleAddRemoteUrl() {
+  if (!remoteUrlInput.value.trim()) return;
+  signage.addRemoteMediaUrl(
+    remoteUrlInput.value,
+    remoteUrlType.value,
+    remoteUrlTitle.value,
+    uploadDurationSec.value
+  );
+  remoteUrlInput.value = '';
+  remoteUrlTitle.value = '';
+  showToast('Link multimedia agregado y sincronizado en todos los TVs');
 }
 
 async function handleFilesSelected(event: Event) {
@@ -247,8 +343,8 @@ function handleLogoUpload(event: Event) {
     return;
   }
 
-  if (file.size > 1.5 * 1024 * 1024) {
-    showToast('El archivo del logo es muy pesado (>1.5 MB). Usá un SVG o PNG liviano.');
+  if (file.size > 450 * 1024) {
+    showToast('El logo debe pesar menos de 450 KB para sincronizar en la nube (recomendado: .SVG).');
     input.value = '';
     return;
   }
@@ -362,17 +458,119 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="min-h-screen bg-[#04231C] text-slate-100 font-signage-ui flex flex-col">
+  <!-- PANTALLA DE BLOQUEO POR PIN (protege /admin en internet) -->
+  <div
+    v-if="!isAdminUnlocked"
+    class="relative min-h-screen w-full overflow-hidden flex items-center justify-center p-5 text-white font-signage-ui"
+  >
+    <AnimatedBackground :intensity="signage.settings.bgIntensity" />
+
+    <div class="relative z-10 w-full max-w-sm rounded-3xl bg-[#05362B]/90 backdrop-blur-xl border-2 border-[#F776D4]/70 p-6 shadow-2xl flex flex-col items-center gap-5">
+      <KopitosLogo size="md" :show-holiday-accent="false" />
+
+      <div class="text-center space-y-1">
+        <div class="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-widest text-[#F776D4]">
+          <Lock class="w-3.5 h-3.5" />
+          <span>Acceso Administración</span>
+        </div>
+        <h1 class="text-xl font-extrabold">Ingresá tu PIN</h1>
+        <p class="text-xs text-white/65">
+          Los cambios se aplican en tiempo real en todos los TVs.
+        </p>
+      </div>
+
+      <!-- Indicador de dígitos / input teclado -->
+      <form @submit.prevent="submitPin" class="w-full space-y-3">
+        <input
+          v-model="pinInput"
+          type="password"
+          inputmode="numeric"
+          autocomplete="one-time-code"
+          placeholder="••••"
+          @input="pinError = false"
+          class="w-full text-center text-3xl tracking-[0.55em] font-black py-3 rounded-2xl bg-[#04231C] border-2 focus:outline-none transition-colors"
+          :class="pinError ? 'border-rose-400 text-rose-200' : 'border-white/20 focus:border-[#F776D4] text-white'"
+        />
+        <p v-if="pinError" class="text-xs text-center font-bold text-rose-300">
+          PIN incorrecto. Probá nuevamente.
+        </p>
+
+        <!-- Teclado numérico táctil -->
+        <div class="grid grid-cols-3 gap-2.5 pt-1">
+          <button
+            v-for="n in ['1', '2', '3', '4', '5', '6', '7', '8', '9']"
+            :key="n"
+            type="button"
+            @click="appendPinDigit(n)"
+            class="py-3.5 rounded-2xl bg-white/10 hover:bg-white/15 active:scale-95 font-black text-xl border border-white/10 transition-all"
+          >
+            {{ n }}
+          </button>
+          <button
+            type="button"
+            @click="backspacePin"
+            class="py-3.5 rounded-2xl bg-white/5 hover:bg-white/10 active:scale-95 font-bold text-sm border border-white/10 text-white/75"
+          >
+            Borrar
+          </button>
+          <button
+            type="button"
+            @click="appendPinDigit('0')"
+            class="py-3.5 rounded-2xl bg-white/10 hover:bg-white/15 active:scale-95 font-black text-xl border border-white/10 transition-all"
+          >
+            0
+          </button>
+          <button
+            type="submit"
+            class="py-3.5 rounded-2xl bg-[#F776D4] hover:bg-[#f98edc] active:scale-95 font-extrabold text-sm text-[#05362B] shadow-md"
+          >
+            Entrar
+          </button>
+        </div>
+      </form>
+
+      <button
+        type="button"
+        @click="router.push('/')"
+        class="text-xs text-white/65 hover:text-white underline underline-offset-4"
+      >
+        Volver al lanzador de pantallas
+      </button>
+    </div>
+  </div>
+
+  <!-- PANEL ADMIN DESBLOQUEADO -->
+  <div v-else class="min-h-screen bg-[#04231C] text-slate-100 font-signage-ui flex flex-col">
     <!-- BARRA SUPERIOR -->
     <header class="sticky top-0 z-30 bg-[#05362B]/95 backdrop-blur-md border-b border-white/10">
       <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div class="flex items-center gap-4">
+        <div class="flex items-center gap-3 flex-wrap">
           <button @click="router.push('/')" class="hover:opacity-90 transition-opacity" title="Volver al inicio">
             <KopitosLogo size="sm" />
           </button>
-          <span class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-400/15 border border-emerald-400/35 text-emerald-300 text-xs font-semibold">
-            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            En vivo con TVs
+
+          <!-- Indicador de estado de la Nube en tiempo real -->
+          <span
+            v-if="signage.cloudStatus === 'connected'"
+            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-400/15 border border-emerald-400/35 text-emerald-300 text-xs font-semibold"
+          >
+            <Cloud class="w-3.5 h-3.5" />
+            <span>Nube en vivo (todos los TVs)</span>
+          </span>
+          <span
+            v-else-if="signage.cloudStatus === 'saving' || signage.cloudStatus === 'connecting'"
+            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-400/15 border border-amber-400/35 text-amber-200 text-xs font-semibold"
+          >
+            <RefreshCw class="w-3.5 h-3.5 animate-spin" />
+            <span>{{ signage.cloudStatus === 'saving' ? 'Guardando en la nube...' : 'Conectando nube...' }}</span>
+          </span>
+          <span
+            v-else
+            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-200 text-xs font-semibold"
+            :title="signage.cloudErrorMessage || 'Sin conexión a Firebase'"
+          >
+            <CloudOff class="w-3.5 h-3.5" />
+            <span>Offline (caché local)</span>
           </span>
         </div>
 
@@ -397,6 +595,14 @@ onUnmounted(() => {
           >
             <ShoppingBag class="w-3.5 h-3.5" />
             <span>POS</span>
+          </button>
+          <button
+            v-if="signage.settings.adminPinEnabled"
+            @click="lockAdminSession"
+            class="p-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white/80"
+            title="Bloquear Admin (pedir PIN)"
+          >
+            <Unlock class="w-4 h-4" />
           </button>
           <button
             @click="router.push('/')"
@@ -1032,7 +1238,7 @@ onUnmounted(() => {
           <div>
             <h1 class="text-2xl font-extrabold text-white">Videos, Flyers y Placas (Monitor 2)</h1>
             <p class="text-sm text-emerald-200/75">
-              Los archivos de video e imagen se almacenan en IndexedDB local (soporta videos pesados sin límite de localStorage).
+              Todo lo que subas desde tu celular o PC se guarda en la nube y aparece automáticamente en el TV (videos hasta 14 MB directo o cualquier tamaño por URL).
             </p>
           </div>
           <span class="px-3 py-1.5 rounded-xl bg-[#073B30] border border-white/15 text-xs font-bold text-emerald-200 self-start sm:self-auto">
@@ -1089,9 +1295,65 @@ onUnmounted(() => {
                 class="w-full py-3 rounded-xl bg-[#F776D4] hover:bg-[#f98edc] disabled:opacity-50 text-[#05362B] font-extrabold text-sm inline-flex items-center justify-center gap-2 transition-all"
               >
                 <Upload class="w-4 h-4" />
-                <span>{{ isUploading ? 'Guardando archivo...' : 'Elegir o arrastrar videos / imágenes' }}</span>
+                <span>
+                  {{
+                    isUploading
+                      ? `Subiendo a la nube (${uploadProgress}%)...`
+                      : 'Elegir o arrastrar videos / imágenes'
+                  }}
+                </span>
               </button>
+
+              <!-- Barra de progreso de subida a la nube -->
+              <div v-if="isUploading" class="w-full h-2 rounded-full bg-black/40 overflow-hidden">
+                <div
+                  class="h-full bg-[#F776D4] transition-all duration-200"
+                  :style="{ width: `${uploadProgress}%` }"
+                />
+              </div>
             </div>
+
+            <!-- Agregar Video / Imagen por Link directo (URL) -->
+            <form
+              @submit.prevent="handleAddRemoteUrl"
+              class="rounded-2xl bg-[#073B30] border border-white/10 p-5 space-y-3"
+            >
+              <div class="flex items-center gap-2">
+                <Link2 class="w-4 h-4 text-[#F776D4]" />
+                <h2 class="font-extrabold text-base text-white">Agregar Video o Flyer por Link (URL)</h2>
+              </div>
+              <p class="text-xs text-white/65">
+                Ideal si tenés un video pesado (&gt;14 MB) alojado en internet: pegá el link directo al <code>.mp4</code> o imagen.
+              </p>
+              <div class="flex gap-2">
+                <select
+                  v-model="remoteUrlType"
+                  class="px-3 py-2 rounded-xl bg-[#04231C] border border-white/15 text-xs font-bold"
+                >
+                  <option value="video">Video</option>
+                  <option value="image">Imagen</option>
+                </select>
+                <input
+                  v-model="remoteUrlTitle"
+                  type="text"
+                  placeholder="Título (opcional)"
+                  class="flex-1 px-3 py-2 rounded-xl bg-[#04231C] border border-white/15 text-sm"
+                />
+              </div>
+              <input
+                v-model="remoteUrlInput"
+                type="url"
+                placeholder="https://.../promo-kopitos.mp4"
+                class="w-full px-3 py-2 rounded-xl bg-[#04231C] border border-white/15 focus:border-[#F776D4] focus:outline-none text-sm"
+              />
+              <button
+                type="submit"
+                class="w-full py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 font-bold text-sm inline-flex items-center justify-center gap-1.5"
+              >
+                <Plus class="w-4 h-4 text-[#F776D4]" />
+                <span>Agregar link a la playlist</span>
+              </button>
+            </form>
 
             <!-- Crear placa nativa Kopito's -->
             <form
@@ -1171,14 +1433,14 @@ onUnmounted(() => {
                 <!-- Miniatura -->
                 <div class="w-full sm:w-28 h-20 rounded-lg overflow-hidden bg-[#04231C] border border-white/10 shrink-0 flex items-center justify-center relative">
                   <video
-                    v-if="item.type === 'video' && item.mediaBlobKey && previewUrls[item.mediaBlobKey]"
-                    :src="previewUrls[item.mediaBlobKey]"
+                    v-if="item.type === 'video' && getPreviewSrc(item)"
+                    :src="getPreviewSrc(item) || undefined"
                     muted
                     class="w-full h-full object-cover"
                   />
                   <img
-                    v-else-if="item.type === 'image' && item.mediaBlobKey && previewUrls[item.mediaBlobKey]"
-                    :src="previewUrls[item.mediaBlobKey]"
+                    v-else-if="item.type === 'image' && getPreviewSrc(item)"
+                    :src="getPreviewSrc(item) || undefined"
                     :alt="item.title"
                     class="w-full h-full object-cover"
                   />
@@ -1559,6 +1821,49 @@ onUnmounted(() => {
               >
                 Abrir ambos monitores en simultáneo
               </button>
+            </div>
+
+            <!-- Seguridad PIN de Administración -->
+            <div class="rounded-2xl bg-[#073B30] border border-white/10 p-5 space-y-4">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <Lock class="w-4 h-4 text-[#F776D4]" />
+                  <h2 class="font-extrabold text-base uppercase tracking-wider text-[#F776D4]">
+                    Seguridad del Panel (/admin)
+                  </h2>
+                </div>
+                <label class="inline-flex items-center gap-2 text-xs font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    v-model="signage.settings.adminPinEnabled"
+                    @change="signage.saveChanges()"
+                    class="w-4 h-4 accent-[#F776D4]"
+                  />
+                  <span>Pedir PIN</span>
+                </label>
+              </div>
+              <p class="text-xs text-white/75">
+                Protege el panel para que solo vos puedas cambiar precios desde internet. Los televisores (<code>/monitor-1</code> y <code>/monitor-2</code>) siempre abren directo sin clave.
+              </p>
+              <form @submit.prevent="handleSaveNewPin" class="flex gap-2">
+                <input
+                  v-model="newPinDraft"
+                  type="password"
+                  inputmode="numeric"
+                  maxlength="8"
+                  placeholder="Nuevo PIN (4 a 8 números)"
+                  class="flex-1 px-3 py-2 rounded-xl bg-[#04231C] border border-white/15 focus:border-[#F776D4] focus:outline-none text-sm font-bold"
+                />
+                <button
+                  type="submit"
+                  class="px-4 py-2 rounded-xl bg-[#F776D4] hover:bg-[#f98edc] text-[#05362B] font-extrabold text-sm shrink-0"
+                >
+                  Cambiar PIN
+                </button>
+              </form>
+              <p class="text-[11px] text-white/55">
+                PIN inicial por defecto: <span class="font-mono font-bold text-white/85">1234</span> (cambiálo cuando quieras).
+              </p>
             </div>
 
             <!-- Exportar / Importar Respaldo JSON -->
