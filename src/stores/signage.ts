@@ -13,9 +13,11 @@ import type {
 import { deleteMediaBlob } from '@/services/mediaDb';
 import {
   deleteCloudMedia,
+  inferMediaMimeType,
   saveSignageConfigToCloud,
   subscribeSignageConfig,
   uploadCloudMedia,
+  type PreparedCloudMedia,
 } from '@/services/signageCloud';
 import { usePosStore } from '@/stores/pos';
 
@@ -768,27 +770,28 @@ export const useSignageStore = defineStore('signage', () => {
 
   // Acciones de Multimedia / Playlist (Nube + Caché local)
   async function addMediaFile(
-    file: File,
+    source: File | PreparedCloudMedia,
     durationSec = 8,
     onProgress?: (pct: number) => void
   ): Promise<MediaPlaylistItem> {
-    const isVideo = file.type.startsWith('video/');
-    const isImage = file.type.startsWith('image/');
+    const mimeType = source instanceof File ? inferMediaMimeType(source) : source.mimeType;
+    const isVideo = mimeType.startsWith('video/');
+    const isImage = mimeType.startsWith('image/');
     if (!isVideo && !isImage) {
-      throw new Error('Formato no soportado. Subí videos (.mp4, .webm) o imágenes (.jpg, .png, .webp).');
+      throw new Error('Formato no soportado. Subí videos (.mp4, .webm, .mov) o imágenes (.jpg, .png, .webp).');
     }
 
     const id = `media-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const blobKey = `blob-${id}`;
 
     // Subir a la nube (Firestore) + cachear localmente en IndexedDB
-    const uploaded = await uploadCloudMedia(id, file, onProgress);
+    const uploaded = await uploadCloudMedia(id, source, onProgress);
 
     const maxOrder = playlist.value.reduce((acc, item) => Math.max(acc, item.order), -1);
     const newItem: MediaPlaylistItem = {
       id,
       type: isVideo ? 'video' : 'image',
-      title: file.name.replace(/\.[^.]+$/, ''),
+      title: source.name.replace(/\.[^.]+$/, ''),
       active: true,
       durationSec: Math.max(2, Math.round(durationSec)),
       order: maxOrder + 1,

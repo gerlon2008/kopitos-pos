@@ -21,13 +21,124 @@ function stripUndefined<T>(obj: T): T {
   return JSON.parse(JSON.stringify(obj)) as T;
 }
 
-function blobToDataUrl(blob: Blob): Promise<string> {
+export interface PreparedCloudMedia {
+  blob: Blob;
+  mimeType: string;
+  name: string;
+}
+
+const EXT_TO_MIME: Record<string, string> = {
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.ogg': 'video/ogg',
+  '.ogv': 'video/ogg',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+};
+
+/** Detecta el MIME real aunque Android/algunos navegadores entreguen file.type vacío */
+export function inferMediaMimeType(file: Pick<File, 'type' | 'name'>): string {
+  if (file.type && (file.type.startsWith('image/') || file.type.startsWith('video/'))) {
+    return file.type;
+  }
+  const lower = (file.name || '').toLowerCase();
+  const dotIdx = lower.lastIndexOf('.');
+  if (dotIdx >= 0) {
+    const ext = lower.slice(dotIdx);
+    if (EXT_TO_MIME[ext]) return EXT_TO_MIME[ext];
+  }
+  return file.type || '';
+}
+
+function readFileWithFileReader(file: Blob): Promise<ArrayBuffer> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onload = () => {
+      if (reader.result instanceof ArrayBuffer) {
+        resolve(reader.result);
+      } else {
+        reject(new Error('No se pudo leer el contenido binario del archivo.'));
+      }
+    };
     reader.onerror = () => reject(reader.error || new Error('Error leyendo archivo'));
-    reader.readAsDataURL(blob);
+    reader.readAsArrayBuffer(file);
   });
+}
+
+function isFilePermissionReadError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const name = 'name' in err ? String((err as { name?: unknown }).name || '') : '';
+  const msg = 'message' in err ? String((err as { message?: unknown }).message || '') : '';
+  return (
+    name === 'NotReadableError' ||
+    name === 'SecurityError' ||
+    msg.toLowerCase().includes('could not be read') ||
+    msg.toLowerCase().includes('permission problems')
+  );
+}
+
+/**
+ * Copia el archivo seleccionado a un Blob en memoria apenas se elige en el input.
+ * Evita que Chrome en Android revoque el permiso temporal (NotReadableError) durante
+ * la optimización, subida por fragmentos o guardado en caché local.
+ */
+export async function snapshotFileToMemory(file: File): Promise<PreparedCloudMedia> {
+  const mimeType = inferMediaMimeType(file);
+  const isImage = mimeType.startsWith('image/');
+  const isVideo = mimeType.startsWith('video/');
+
+  if (!isImage && !isVideo) {
+    throw new Error('Formato no soportado. Usá videos (.mp4, .webm, .mov) o imágenes (.jpg, .png, .webp).');
+  }
+
+  if (isVideo && file.size > MAX_CLOUD_VIDEO_BYTES) {
+    throw new Error(
+      `El video pesa ${(file.size / (1024 * 1024)).toFixed(1)} MB. Para subirlo directo a la nube el límite es 14 MB (podés comprimirlo o pegar un link URL directo).`
+    );
+  }
+
+  let buffer: ArrayBuffer;
+  try {
+    buffer = await file.arrayBuffer();
+  } catch (firstErr) {
+    try {
+      buffer = await readFileWithFileReader(file);
+    } catch (secondErr) {
+      if (isFilePermissionReadError(firstErr) || isFilePermissionReadError(secondErr)) {
+        throw new Error(
+          `No se pudo leer "${file.name}" desde el dispositivo. Si está en Google Fotos, Drive o "Recientes", descargalo primero a la carpeta Descargas (almacenamiento interno) y volvé a elegirlo.`
+        );
+      }
+      throw secondErr;
+    }
+  }
+
+  return {
+    blob: new Blob([buffer], { type: mimeType }),
+    mimeType,
+    name: file.name,
+  };
+}
+
+/** Convierte un ArrayBuffer a base64 sin depender de FileReader (chunks múltiplos de 3 bytes) */
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 30_720; // 3 * 10240: sin padding intermedio y seguro para String.fromCharCode
+  const parts: string[] = [];
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    const slice = bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length));
+    let binary = '';
+    for (let i = 0; i < slice.length; i++) {
+      binary += String.fromCharCode(slice[i]);
+    }
+    parts.push(btoa(binary));
+  }
+  return parts.join('');
 }
 
 function base64ToBlob(base64: string, mimeType: string): Blob {
@@ -40,14 +151,17 @@ function base64ToBlob(base64: string, mimeType: string): Blob {
 }
 
 /** Optimiza imágenes grandes (hasta 1920px) para que suban rápido y se vean nítidas en TV */
-async function optimizeImageIfNeeded(file: File): Promise<{ blob: Blob; mimeType: string }> {
-  if (!file.type.startsWith('image/') || file.type === 'image/svg+xml' || file.size < 420_000) {
-    return { blob: file, mimeType: file.type || 'image/jpeg' };
+async function optimizeImageIfNeeded(
+  sourceBlob: Blob,
+  mimeType: string
+): Promise<{ blob: Blob; mimeType: string }> {
+  if (!mimeType.startsWith('image/') || mimeType === 'image/svg+xml' || sourceBlob.size < 420_000) {
+    return { blob: sourceBlob, mimeType: mimeType || 'image/jpeg' };
   }
 
   return new Promise((resolve) => {
     const img = new Image();
-    const url = URL.createObjectURL(file);
+    const url = URL.createObjectURL(sourceBlob);
     img.onload = () => {
       URL.revokeObjectURL(url);
       const maxDim = 1920;
@@ -63,17 +177,17 @@ async function optimizeImageIfNeeded(file: File): Promise<{ blob: Blob; mimeType
       canvas.height = height;
       const ctx = canvas.getContext('2d');
       if (!ctx) {
-        resolve({ blob: file, mimeType: file.type });
+        resolve({ blob: sourceBlob, mimeType });
         return;
       }
 
       ctx.drawImage(img, 0, 0, width, height);
       canvas.toBlob(
         (out) => {
-          if (out && out.size < file.size) {
+          if (out && out.size < sourceBlob.size) {
             resolve({ blob: out, mimeType: 'image/webp' });
           } else {
-            resolve({ blob: file, mimeType: file.type });
+            resolve({ blob: sourceBlob, mimeType });
           }
         },
         'image/webp',
@@ -82,7 +196,7 @@ async function optimizeImageIfNeeded(file: File): Promise<{ blob: Blob; mimeType
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      resolve({ blob: file, mimeType: file.type });
+      resolve({ blob: sourceBlob, mimeType });
     };
     img.src = url;
   });
@@ -132,21 +246,22 @@ export async function saveSignageConfigToCloud(
  */
 export async function uploadCloudMedia(
   mediaId: string,
-  file: File,
+  source: File | PreparedCloudMedia,
   onProgress?: (pct: number) => void
 ): Promise<{ blob: Blob; mimeType: string; sizeBytes: number }> {
-  const isImage = file.type.startsWith('image/');
-  const isVideo = file.type.startsWith('video/');
+  const prepared = source instanceof File ? await snapshotFileToMemory(source) : source;
+  const isImage = prepared.mimeType.startsWith('image/');
+  const isVideo = prepared.mimeType.startsWith('video/');
 
   if (!isImage && !isVideo) {
-    throw new Error('Formato no soportado. Usá videos (.mp4, .webm) o imágenes (.jpg, .png, .webp).');
+    throw new Error('Formato no soportado. Usá videos (.mp4, .webm, .mov) o imágenes (.jpg, .png, .webp).');
   }
 
-  let finalBlob: Blob = file;
-  let finalMime = file.type;
+  let finalBlob: Blob = prepared.blob;
+  let finalMime = prepared.mimeType;
 
   if (isImage) {
-    const opt = await optimizeImageIfNeeded(file);
+    const opt = await optimizeImageIfNeeded(prepared.blob, prepared.mimeType);
     finalBlob = opt.blob;
     finalMime = opt.mimeType;
   } else if (finalBlob.size > MAX_CLOUD_VIDEO_BYTES) {
@@ -156,9 +271,8 @@ export async function uploadCloudMedia(
   }
 
   onProgress?.(10);
-  const dataUrl = await blobToDataUrl(finalBlob);
-  const commaIdx = dataUrl.indexOf(',');
-  const rawBase64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+  const finalBuffer = await finalBlob.arrayBuffer();
+  const rawBase64 = arrayBufferToBase64(finalBuffer);
 
   const { db } = await initFirebase();
   const mediaDocRef = doc(db, 'tenants', TENANT_ID, 'signage_media', mediaId);
@@ -200,8 +314,12 @@ export async function uploadCloudMedia(
     onProgress?.(100);
   }
 
-  // Guardar también en caché local de este navegador para reproducción inmediata
-  await saveMediaBlob(`blob-${mediaId}`, finalBlob);
+  // Guardar también en caché local de este navegador (sin abortar la subida si IndexedDB falla)
+  try {
+    await saveMediaBlob(`blob-${mediaId}`, finalBlob);
+  } catch (err) {
+    console.warn('[SignageCloud] No se pudo cachear localmente en IndexedDB:', err);
+  }
 
   return {
     blob: finalBlob,
