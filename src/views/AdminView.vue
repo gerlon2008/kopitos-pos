@@ -28,9 +28,14 @@ import {
   Cloud,
   CloudOff,
   Link2,
+  AlertCircle,
 } from 'lucide-vue-next';
 import { useSignageStore } from '@/stores/signage';
-import { resolveCloudMediaBlob } from '@/services/signageCloud';
+import {
+  resolveCloudMediaBlob,
+  snapshotFileToMemory,
+  type PreparedCloudMedia,
+} from '@/services/signageCloud';
 import type { BgIntensity, ColumnNumber, MediaPlaylistItem, SeasonalTheme } from '@/types/signage';
 import KopitosLogo from '@/components/signage/KopitosLogo.vue';
 import AnimatedBackground from '@/components/signage/AnimatedBackground.vue';
@@ -45,6 +50,7 @@ const signage = useSignageStore();
 
 const activeTab = ref<AdminTab>('precios');
 const toastMessage = ref<string | null>(null);
+const toastType = ref<'success' | 'error'>('success');
 let toastTimeout: ReturnType<typeof setTimeout> | null = null;
 
 // --- SEGURIDAD PIN PARA /admin ---
@@ -105,12 +111,13 @@ function handleSaveNewPin() {
   showToast('PIN actualizado en la nube para todos los dispositivos');
 }
 
-function showToast(msg: string) {
+function showToast(msg: string, type: 'success' | 'error' = 'success') {
   toastMessage.value = msg;
+  toastType.value = type;
   if (toastTimeout) clearTimeout(toastTimeout);
   toastTimeout = setTimeout(() => {
     toastMessage.value = null;
-  }, 3200);
+  }, type === 'error' ? 6500 : 3200);
 }
 
 // --- TAB PRECIOS ---
@@ -257,11 +264,18 @@ async function processIncomingMediaFiles(files: FileList | File[]) {
   if (list.length === 0) return;
 
   isUploading.value = true;
-  uploadProgress.value = 5;
+  uploadProgress.value = 3;
   let added = 0;
   try {
+    // Copiar todos los archivos a memoria de inmediato mientras el permiso del selector está activo
+    const preparedList: PreparedCloudMedia[] = [];
     for (const file of list) {
-      await signage.addMediaFile(file, uploadDurationSec.value, (pct) => {
+      preparedList.push(await snapshotFileToMemory(file));
+    }
+    uploadProgress.value = 8;
+
+    for (const prepared of preparedList) {
+      await signage.addMediaFile(prepared, uploadDurationSec.value, (pct) => {
         uploadProgress.value = pct;
       });
       added++;
@@ -269,7 +283,10 @@ async function processIncomingMediaFiles(files: FileList | File[]) {
     await hydratePreviews();
     showToast(`${added} archivo(s) subidos a la nube y enviados a todos los TVs`);
   } catch (err) {
-    showToast(err instanceof Error ? err.message : 'Error subiendo archivo');
+    if (added > 0) {
+      await hydratePreviews().catch(() => undefined);
+    }
+    showToast(err instanceof Error ? err.message : 'Error subiendo archivo', 'error');
   } finally {
     isUploading.value = false;
     uploadProgress.value = 0;
@@ -292,15 +309,19 @@ function handleAddRemoteUrl() {
 async function handleFilesSelected(event: Event) {
   const input = event.target as HTMLInputElement;
   if (!input.files || input.files.length === 0) return;
-  await processIncomingMediaFiles(input.files);
-  input.value = '';
+  const pickedFiles = Array.from(input.files);
+  try {
+    await processIncomingMediaFiles(pickedFiles);
+  } finally {
+    input.value = '';
+  }
 }
 
 async function handleMediaDrop(event: DragEvent) {
   isDraggingMedia.value = false;
   const files = event.dataTransfer?.files;
   if (!files || files.length === 0) return;
-  await processIncomingMediaFiles(files);
+  await processIncomingMediaFiles(Array.from(files));
 }
 
 function handleAddNativeSlide() {
@@ -338,13 +359,13 @@ function handleLogoUpload(event: Event) {
     file.name.toLowerCase().endsWith('.svg');
 
   if (!isValid) {
-    showToast('Subí tu logo en formato .SVG (recomendado) o .PNG con fondo transparente');
+    showToast('Subí tu logo en formato .SVG (recomendado) o .PNG con fondo transparente', 'error');
     input.value = '';
     return;
   }
 
   if (file.size > 450 * 1024) {
-    showToast('El logo debe pesar menos de 450 KB para sincronizar en la nube (recomendado: .SVG).');
+    showToast('El logo debe pesar menos de 450 KB para sincronizar en la nube (recomendado: .SVG).', 'error');
     input.value = '';
     return;
   }
@@ -358,6 +379,13 @@ function handleLogoUpload(event: Event) {
     };
     signage.saveChanges();
     showToast(`Logo "${file.name}" cargado y sincronizado en los monitores`);
+    input.value = '';
+  };
+  reader.onerror = () => {
+    showToast(
+      'No se pudo leer el logo desde el dispositivo. Guardalo en la carpeta Descargas e intentá de nuevo.',
+      'error'
+    );
     input.value = '';
   };
   reader.readAsDataURL(file);
@@ -1284,7 +1312,7 @@ onUnmounted(() => {
                 ref="uploadInput"
                 type="file"
                 multiple
-                accept="video/mp4,video/webm,video/quicktime,video/ogg,image/jpeg,image/png,image/webp"
+                accept="image/*,video/*"
                 @change="handleFilesSelected"
                 class="hidden"
               />
@@ -1918,13 +1946,15 @@ onUnmounted(() => {
       </section>
     </main>
 
-    <!-- TOAST DE CONFIRMACIÓN -->
+    <!-- TOAST DE CONFIRMACIÓN / ERROR -->
     <Transition name="slide-fade">
       <div
         v-if="toastMessage"
-        class="fixed bottom-5 right-5 z-50 max-w-md px-4 py-3 rounded-2xl bg-[#05362B] border-2 border-[#F776D4] text-white shadow-2xl flex items-center gap-2.5 text-sm font-bold"
+        class="fixed bottom-5 right-5 z-50 max-w-md px-4 py-3 rounded-2xl bg-[#05362B] border-2 text-white shadow-2xl flex items-center gap-2.5 text-sm font-bold"
+        :class="toastType === 'error' ? 'border-rose-400' : 'border-[#F776D4]'"
       >
-        <CheckCircle2 class="w-5 h-5 text-[#F776D4] shrink-0" />
+        <AlertCircle v-if="toastType === 'error'" class="w-5 h-5 text-rose-400 shrink-0" />
+        <CheckCircle2 v-else class="w-5 h-5 text-[#F776D4] shrink-0" />
         <span>{{ toastMessage }}</span>
       </div>
     </Transition>
