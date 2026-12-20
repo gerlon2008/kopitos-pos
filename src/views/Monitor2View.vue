@@ -24,6 +24,19 @@ const allActiveCategories = computed<PriceCategory[]>(() =>
     .filter((c) => c.items.length > 0)
 );
 
+function isBochasCategory(cat: PriceCategory): boolean {
+  return cat.id === 'cat-bochas' || /bocha|cucurucho|vasito/i.test(cat.title);
+}
+
+// Destacar Cucurucho / Vasito (bochas) arriba de todo porque es lo que más llevan
+const bochasCategory = computed<PriceCategory | null>(
+  () => allActiveCategories.value.find((c) => isBochasCategory(c)) || null
+);
+
+const otherActiveCategories = computed<PriceCategory[]>(() =>
+  allActiveCategories.value.filter((c) => c.id !== bochasCategory.value?.id)
+);
+
 const totalExtraItems = computed(() =>
   allActiveCategories.value.reduce((acc, c) => acc + c.items.length, 0)
 );
@@ -34,27 +47,36 @@ function categoryVisualWeight(cat: PriceCategory): number {
   return cat.items.length + 1.15 + subtitleBonus;
 }
 
+const bochasVisualWeight = computed(() => {
+  const cat = bochasCategory.value;
+  if (!cat) return 0;
+  const subtitleBonus = cat.items.filter((i) => Boolean(i.subtitle)).length * 0.45;
+  return cat.items.length * 1.65 + 1.15 + subtitleBonus;
+});
+
 const potesVisualWeight = computed(() =>
-  Math.max(0, signage.activeWeightPrices.length) * 1.85 + (signage.activeWeightPrices.length > 0 ? 1.1 : 0)
+  Math.max(0, signage.activeWeightPrices.length) * 1.65 +
+  (signage.activeWeightPrices.length > 0 ? 1.05 : 0)
 );
 
 /**
  * Auto-ordenamiento inteligente:
- * - Si hay 6 ítems extra o menos (ej. Bochas + Malteada + Baño de chocolate),
+ * - Si hay 6 ítems extra o menos (ej. Bochas + Malteada + Copa + Baño de chocolate),
  *   apila TODO prolijo en 1 sola columna (46%) y agranda la zona de videos/promos (54%).
- * - Si hay más de 6 ítems extra, reparte automáticamente las categorías en 2 columnas
+ * - Si hay más de 6 ítems extra, reparte automáticamente las categorías restantes en 2 columnas
  *   minimizando la diferencia de altura para que nunca quede un hueco vacío.
  */
 const layoutColumns = computed(() => {
-  const cats = allActiveCategories.value;
+  const cats = otherActiveCategories.value;
   if (cats.length === 0) {
     return { twoColumns: false, colA: [] as PriceCategory[], colB: [] as PriceCategory[] };
   }
 
+  const heroWeight = bochasVisualWeight.value + potesVisualWeight.value;
   const singleColumnTotalWeight =
-    potesVisualWeight.value + cats.reduce((acc, c) => acc + categoryVisualWeight(c), 0);
+    heroWeight + cats.reduce((acc, c) => acc + categoryVisualWeight(c), 0);
 
-  if (totalExtraItems.value <= 6 && singleColumnTotalWeight <= 18.5) {
+  if (totalExtraItems.value <= 6 && singleColumnTotalWeight <= 21.5) {
     return { twoColumns: false, colA: cats, colB: [] as PriceCategory[] };
   }
 
@@ -68,7 +90,7 @@ const layoutColumns = computed(() => {
     if (rightCats.length === 0) continue;
 
     const leftWeight =
-      potesVisualWeight.value + leftCats.reduce((acc, c) => acc + categoryVisualWeight(c), 0);
+      heroWeight + leftCats.reduce((acc, c) => acc + categoryVisualWeight(c), 0);
     const rightWeight = rightCats.reduce((acc, c) => acc + categoryVisualWeight(c), 0);
     const diff = Math.abs(leftWeight - rightWeight);
 
@@ -95,26 +117,41 @@ const colBItemsCount = computed(() =>
   layoutColumns.value.colB.reduce((acc, c) => acc + c.items.length, 0)
 );
 
+// Tipografía destacada para Bochas (arriba, protagonista)
+const bochasLabelFontSize = computed(() => {
+  if (!hasTwoColumns.value) {
+    return colAItemsCount.value <= 3 ? 'min(2.85vw, 5.0vh)' : 'min(2.45vw, 4.3vh)';
+  }
+  return colAItemsCount.value <= 2 ? 'min(2.35vw, 4.15vh)' : 'min(2.05vw, 3.6vh)';
+});
+
+const bochasPriceFontSize = computed(() => {
+  if (!hasTwoColumns.value) {
+    return colAItemsCount.value <= 3 ? 'min(3.45vw, 6.1vh)' : 'min(2.95vw, 5.2vh)';
+  }
+  return colAItemsCount.value <= 2 ? 'min(2.85vw, 5.0vh)' : 'min(2.5vw, 4.4vh)';
+});
+
 // Tipografía adaptable según densidad de cada columna
 const weightPriceFontSize = computed(() => {
   if (!hasTwoColumns.value) {
-    return colAItemsCount.value <= 4 ? 'min(4.4vw, 7.8vh)' : 'min(3.85vw, 6.8vh)';
+    return colAItemsCount.value <= 3 ? 'min(3.55vw, 6.25vh)' : 'min(3.15vw, 5.55vh)';
   }
-  return colAItemsCount.value <= 4 ? 'min(3.55vw, 6.25vh)' : 'min(3.15vw, 5.5vh)';
+  return colAItemsCount.value <= 2 ? 'min(3.05vw, 5.35vh)' : 'min(2.75vw, 4.85vh)';
 });
 
 const weightLabelFontSize = computed(() => {
   if (!hasTwoColumns.value) {
-    return colAItemsCount.value <= 4 ? 'min(2.15vw, 3.8vh)' : 'min(1.9vw, 3.35vh)';
+    return colAItemsCount.value <= 3 ? 'min(1.85vw, 3.25vh)' : 'min(1.7vw, 3.0vh)';
   }
-  return 'min(1.8vw, 3.15vh)';
+  return 'min(1.65vw, 2.9vh)';
 });
 
 const colAItemFontSize = computed(() => {
   if (!hasTwoColumns.value) {
-    return colAItemsCount.value <= 4 ? 'min(2.2vw, 3.85vh)' : 'min(1.95vw, 3.4vh)';
+    return colAItemsCount.value <= 3 ? 'min(2.05vw, 3.6vh)' : 'min(1.85vw, 3.25vh)';
   }
-  return colAItemsCount.value <= 4 ? 'min(2.05vw, 3.6vh)' : 'min(1.8vw, 3.15vh)';
+  return colAItemsCount.value <= 2 ? 'min(1.95vw, 3.45vh)' : 'min(1.75vw, 3.08vh)';
 });
 
 const colBItemFontSize = computed(() => {
@@ -306,40 +343,89 @@ onUnmounted(() => {
             hasTwoColumns ? 'w-[62%]' : 'w-[46%]',
           ]"
         >
-          <!-- COLUMNA A: POTES POR PESO + categorías asignadas automáticamente -->
+          <!-- COLUMNA A: BOCHAS (arriba destacado) + POTES POR PESO + categorías asignadas automáticamente -->
           <div
             :class="[
-              'h-full min-h-0 flex flex-col gap-[1vh]',
+              'h-full min-h-0 flex flex-col gap-[0.9vh]',
               hasTwoColumns ? 'w-[51%]' : 'w-full',
             ]"
           >
+            <!-- CUCURUCHO / VASITO (BOCHAS) — Protagonista arriba -->
+            <div
+              v-if="bochasCategory"
+              class="min-h-0 rounded-3xl border-2 border-[#F776D4]/90 bg-black/[0.12] px-[1.3vw] py-[0.95vh] flex flex-col"
+              :style="{ flex: `${Math.max(bochasVisualWeight, 4)} 1 0%` }"
+            >
+              <div class="shrink-0 flex items-center justify-between pb-[0.45vh]">
+                <span
+                  class="font-extrabold uppercase tracking-[0.1em] text-[#F776D4] leading-none"
+                  style="font-size: min(1.26vw, 2.22vh);"
+                >
+                  {{ bochasCategory.title }}
+                </span>
+                <span class="h-[2px] flex-1 ml-3 bg-[#F776D4]/35 rounded-full" />
+              </div>
+
+              <div class="flex-1 min-h-0 flex flex-col justify-between">
+                <div
+                  v-for="(item, idx) in bochasCategory.items"
+                  :key="item.id"
+                  class="flex-1 flex items-center justify-between gap-2 py-[0.25vh] min-h-0"
+                  :class="idx < bochasCategory.items.length - 1 ? 'border-b border-white/20' : ''"
+                >
+                  <div class="min-w-0 flex flex-col justify-center">
+                    <span
+                      class="font-signage-flavor font-extrabold text-white signage-text-shadow leading-none truncate tracking-[0.01em]"
+                      :style="{ fontSize: bochasLabelFontSize }"
+                    >
+                      {{ item.label }}
+                    </span>
+                    <span
+                      v-if="item.subtitle"
+                      class="text-white/85 font-semibold leading-tight truncate mt-[0.25vh]"
+                      style="font-size: min(1.05vw, 1.85vh);"
+                    >
+                      {{ item.subtitle }}
+                    </span>
+                  </div>
+
+                  <div
+                    class="font-signage-brand font-bold text-white signage-price-shadow animate-price-glow leading-none tracking-tight tabular-nums text-right shrink-0"
+                    :style="{ fontSize: bochasPriceFontSize }"
+                  >
+                    {{ formatPrice(item.price) }}
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <!-- POTES POR PESO -->
             <div
               v-if="signage.activeWeightPrices.length > 0"
-              class="min-h-0 rounded-3xl border-2 border-[#F776D4]/85 bg-black/[0.08] px-[1.3vw] py-[1vh] flex flex-col"
+              class="min-h-0 rounded-3xl border-2 border-[#F776D4]/55 bg-black/[0.08] px-[1.3vw] py-[0.9vh] flex flex-col"
               :style="{ flex: `${Math.max(potesVisualWeight, 4)} 1 0%` }"
             >
-              <div class="shrink-0 flex items-center justify-between pb-[0.5vh]">
+              <div class="shrink-0 flex items-center justify-between pb-[0.45vh]">
                 <span
-                  class="font-extrabold uppercase tracking-[0.1em] text-[#F776D4]"
-                  style="font-size: min(1.22vw, 2.15vh);"
+                  class="font-extrabold uppercase tracking-[0.1em] text-[#F776D4] leading-none"
+                  style="font-size: min(1.2vw, 2.1vh);"
                 >
                   POTES POR PESO
                 </span>
-                <span class="h-[2px] flex-1 ml-3 bg-[#F776D4]/30 rounded-full" />
+                <span class="h-[2px] flex-1 ml-3 bg-[#F776D4]/25 rounded-full" />
               </div>
 
               <div class="flex-1 min-h-0 flex flex-col justify-between">
                 <div
                   v-for="(item, idx) in signage.activeWeightPrices"
                   :key="item.id"
-                  class="flex-1 flex items-center justify-between gap-2 py-[0.3vh] min-h-0"
+                  class="flex-1 flex items-center justify-between gap-2 py-[0.25vh] min-h-0"
                   :class="idx < signage.activeWeightPrices.length - 1 ? 'border-b border-white/20' : ''"
                 >
-                  <div class="flex flex-col justify-center gap-[0.35vh] min-w-0">
+                  <div class="flex flex-col justify-center gap-[0.2vh] min-w-0">
                     <div class="flex items-center gap-[0.45vw]">
                       <span
-                        class="font-signage-ui font-black uppercase tracking-wide rounded-xl px-[0.85vw] py-[0.32vh] leading-none shrink-0"
+                        class="font-signage-ui font-black uppercase tracking-wide rounded-xl px-[0.75vw] py-[0.2vh] leading-none shrink-0"
                         :class="[
                           item.accent === 'pink-solid' && 'bg-[#F776D4] text-[#05362B] shadow-md',
                           item.accent === 'white-outline' && 'border-2 border-white/90 text-white',
@@ -361,7 +447,7 @@ onUnmounted(() => {
 
                     <span
                       class="text-white/90 font-bold signage-text-shadow leading-tight truncate"
-                      :style="{ fontSize: hasTwoColumns ? 'min(1.12vw, 1.98vh)' : 'min(1.28vw, 2.25vh)' }"
+                      :style="{ fontSize: hasTwoColumns ? 'min(1.08vw, 1.9vh)' : 'min(1.22vw, 2.15vh)' }"
                     >
                       {{ item.subtitle }}
                     </span>
