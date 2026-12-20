@@ -212,6 +212,18 @@ function createDefaultPriceCategories(): PriceCategory[] {
   ];
 }
 
+const DEFAULT_PAYMENT_METHODS = 'Efectivo • Tarjetas • QR';
+const LEGACY_PAYMENT_METHODS_RE =
+  /^efectivo\s*[•·\-]\s*transferencia\s*[•·\-]\s*mercado\s*pago\s*[•·\-]\s*d[ée]bito$/i;
+
+function normalizePaymentMethods(value?: string): string {
+  const trimmed = (value || '').trim();
+  if (!trimmed || LEGACY_PAYMENT_METHODS_RE.test(trimmed)) {
+    return DEFAULT_PAYMENT_METHODS;
+  }
+  return value as string;
+}
+
 function createDefaultSettings(): SignageSettings {
   return {
     bgIntensity: 'medio',
@@ -229,7 +241,7 @@ function createDefaultSettings(): SignageSettings {
     showColumnHeaders: true,
     showPinkDots: true,
     monitor1Footer: 'Sin TACC: Consultar variedades disponibles',
-    monitor2PaymentMethods: 'Efectivo • Transferencia • Mercado Pago • Débito',
+    monitor2PaymentMethods: DEFAULT_PAYMENT_METHODS,
     monitor2FooterBrand: "Kopito's Helados Artesanales",
     featuredPromo: {
       active: true,
@@ -349,6 +361,7 @@ export const useSignageStore = defineStore('signage', () => {
         settings.value = {
           ...defaults,
           ...snapshot.settings,
+          monitor2PaymentMethods: normalizePaymentMethods(snapshot.settings.monitor2PaymentMethods),
           customLogo: {
             ...defaults.customLogo,
             ...(snapshot.settings.customLogo || {}),
