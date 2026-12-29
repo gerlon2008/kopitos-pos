@@ -59,7 +59,7 @@ function openBothMonitors() {
               </div>
             </div>
             <span class="px-3 py-1 rounded-full bg-white/10 text-xs font-bold text-white/90">
-              {{ signage.activeFlavorsCount }} activos
+              {{ signage.activeFlavorsCount }}/{{ signage.carriedFlavorsCount }} en stock
             </span>
           </div>
 

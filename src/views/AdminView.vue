@@ -29,6 +29,8 @@ import {
   CloudOff,
   Link2,
   AlertCircle,
+  Check,
+  EyeOff,
 } from 'lucide-vue-next';
 import { useSignageStore } from '@/stores/signage';
 import {
@@ -161,17 +163,27 @@ function handleSyncFromPos() {
 }
 
 // --- TAB SABORES ---
+type FlavorFilter = 'all' | 'carried' | 'available' | 'out_of_stock' | 'not_carried';
 const flavorSearch = ref('');
+const flavorFilter = ref<FlavorFilter>('all');
 const newFlavorName = ref('');
 const newFlavorColumn = ref<ColumnNumber>(1);
 const editingFlavorId = ref<string | null>(null);
 const editingFlavorText = ref('');
 
+const isFlavorListFiltered = computed(
+  () => flavorFilter.value !== 'all' || flavorSearch.value.trim().length > 0
+);
+
 function getFilteredColumnFlavors(col: ColumnNumber) {
   const term = flavorSearch.value.trim().toLowerCase();
-  return signage.getFlavorsByColumn(col, true).filter((f) => {
-    if (!term) return true;
-    return f.name.toLowerCase().includes(term);
+  return signage.getFlavorsByColumn(col, 'all').filter((f) => {
+    if (flavorFilter.value === 'carried' && !f.carried) return false;
+    if (flavorFilter.value === 'available' && !(f.carried && f.active)) return false;
+    if (flavorFilter.value === 'out_of_stock' && !(f.carried && !f.active)) return false;
+    if (flavorFilter.value === 'not_carried' && f.carried) return false;
+    if (term && !f.name.toLowerCase().includes(term)) return false;
+    return true;
   });
 }
 
@@ -667,7 +679,7 @@ onUnmounted(() => {
           ]"
         >
           <IceCreamCone class="w-4 h-4" />
-          <span>Sabores ({{ signage.activeFlavorsCount }}/{{ signage.flavors.length }})</span>
+          <span>Sabores ({{ signage.activeFlavorsCount }}/{{ signage.carriedFlavorsCount }})</span>
         </button>
 
         <button
@@ -1045,27 +1057,13 @@ onUnmounted(() => {
           <div>
             <h1 class="text-2xl font-extrabold text-white">Carta de Sabores (Monitor 1)</h1>
             <p class="text-sm text-emerald-200/75">
-              Activá o pausá sabores disponibles del día, editá nombres o movelos entre las 3 columnas.
+              Elegí qué gustos <strong>traés habitualmente</strong> (aparecen en TV 1) y marcá cuáles <strong>tenés en stock</strong> ahora. Los que se terminan quedan tachados suave sin desaparecer.
             </p>
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
-            <!-- Modo Sin Stock -->
+            <!-- Modo Sin Stock (solo afecta a los que "Traemos") -->
             <div class="inline-flex rounded-xl bg-[#073B30] border border-white/15 p-1 text-xs font-bold">
-              <button
-                @click="
-                  signage.settings.outOfStockMode = 'hide';
-                  signage.saveChanges();
-                "
-                :class="[
-                  'px-3 py-1.5 rounded-lg transition-all',
-                  signage.settings.outOfStockMode === 'hide'
-                    ? 'bg-[#F776D4] text-[#05362B]'
-                    : 'text-white/75 hover:text-white',
-                ]"
-              >
-                Ocultar agotados
-              </button>
               <button
                 @click="
                   signage.settings.outOfStockMode = 'dim';
@@ -1077,61 +1075,144 @@ onUnmounted(() => {
                     ? 'bg-[#F776D4] text-[#05362B]'
                     : 'text-white/75 hover:text-white',
                 ]"
+                title="Los gustos que traemos y se terminan quedan tachados suave en TV 1"
               >
-                Atenuar agotados
+                Tachado suave
+              </button>
+              <button
+                @click="
+                  signage.settings.outOfStockMode = 'hide';
+                  signage.saveChanges();
+                "
+                :class="[
+                  'px-3 py-1.5 rounded-lg transition-all',
+                  signage.settings.outOfStockMode === 'hide'
+                    ? 'bg-[#F776D4] text-[#05362B]'
+                    : 'text-white/75 hover:text-white',
+                ]"
+                title="Ocultar temporalmente en TV 1 los gustos sin stock"
+              >
+                Ocultar agotados
               </button>
             </div>
 
             <button
               @click="
                 signage.setAllFlavorsActive(true);
-                showToast('Todos los sabores activados');
+                showToast('Stock repuesto en todos los gustos que traemos');
               "
               class="px-3 py-2 rounded-xl bg-emerald-700/60 hover:bg-emerald-600/70 text-xs font-bold border border-emerald-400/25"
+              title="Marca como 'Tenemos' todos los gustos que están marcados en 'Traemos'"
             >
-              Activar todos
+              Reponer todos (traemos)
             </button>
           </div>
         </div>
 
-        <!-- Barra de búsqueda + Agregar nuevo sabor -->
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 rounded-2xl bg-[#073B30] border border-white/10 p-4">
-          <div class="lg:col-span-5 relative">
-            <Search class="w-4 h-4 text-white/45 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              v-model="flavorSearch"
-              type="text"
-              placeholder="Buscar sabor..."
-              class="w-full pl-10 pr-3 py-2.5 rounded-xl bg-[#04231C] border border-white/15 focus:border-[#F776D4] focus:outline-none text-sm"
-            />
+        <!-- Barra de búsqueda + Agregar nuevo sabor + Filtros de estado -->
+        <div class="rounded-2xl bg-[#073B30] border border-white/10 p-4 space-y-3">
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
+            <div class="lg:col-span-5 relative">
+              <Search class="w-4 h-4 text-white/45 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                v-model="flavorSearch"
+                type="text"
+                placeholder="Buscar sabor..."
+                class="w-full pl-10 pr-3 py-2.5 rounded-xl bg-[#04231C] border border-white/15 focus:border-[#F776D4] focus:outline-none text-sm"
+              />
+            </div>
+
+            <form
+              @submit.prevent="handleAddFlavor"
+              class="lg:col-span-7 flex flex-wrap sm:flex-nowrap gap-2"
+            >
+              <input
+                v-model="newFlavorName"
+                type="text"
+                placeholder="Agregar nuevo sabor (ej: Banana Split)"
+                class="flex-1 min-w-[180px] px-3.5 py-2.5 rounded-xl bg-[#04231C] border border-white/15 focus:border-[#F776D4] focus:outline-none text-sm"
+              />
+              <select
+                v-model.number="newFlavorColumn"
+                class="px-3 py-2.5 rounded-xl bg-[#04231C] border border-white/15 text-sm font-semibold focus:border-[#F776D4] focus:outline-none"
+              >
+                <option :value="1">Columna 1</option>
+                <option :value="2">Columna 2</option>
+                <option :value="3">Columna 3</option>
+              </select>
+              <button
+                type="submit"
+                class="px-4 py-2.5 rounded-xl bg-[#F776D4] hover:bg-[#f98edc] text-[#05362B] font-extrabold text-sm inline-flex items-center gap-1.5 shrink-0"
+              >
+                <Plus class="w-4 h-4" />
+                <span>Agregar</span>
+              </button>
+            </form>
           </div>
 
-          <form
-            @submit.prevent="handleAddFlavor"
-            class="lg:col-span-7 flex flex-wrap sm:flex-nowrap gap-2"
-          >
-            <input
-              v-model="newFlavorName"
-              type="text"
-              placeholder="Agregar nuevo sabor (ej: Banana Split)"
-              class="flex-1 min-w-[180px] px-3.5 py-2.5 rounded-xl bg-[#04231C] border border-white/15 focus:border-[#F776D4] focus:outline-none text-sm"
-            />
-            <select
-              v-model.number="newFlavorColumn"
-              class="px-3 py-2.5 rounded-xl bg-[#04231C] border border-white/15 text-sm font-semibold focus:border-[#F776D4] focus:outline-none"
-            >
-              <option :value="1">Columna 1</option>
-              <option :value="2">Columna 2</option>
-              <option :value="3">Columna 3</option>
-            </select>
+          <!-- Filtros rápidos con contadores -->
+          <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/10 text-xs font-bold">
             <button
-              type="submit"
-              class="px-4 py-2.5 rounded-xl bg-[#F776D4] hover:bg-[#f98edc] text-[#05362B] font-extrabold text-sm inline-flex items-center gap-1.5 shrink-0"
+              type="button"
+              @click="flavorFilter = 'all'"
+              :class="[
+                'px-3 py-1.5 rounded-lg border transition-all',
+                flavorFilter === 'all'
+                  ? 'bg-white text-[#05362B] border-white'
+                  : 'bg-black/20 text-white/75 border-white/10 hover:bg-black/30',
+              ]"
             >
-              <Plus class="w-4 h-4" />
-              <span>Agregar</span>
+              Todos ({{ signage.flavors.length }})
             </button>
-          </form>
+            <button
+              type="button"
+              @click="flavorFilter = 'carried'"
+              :class="[
+                'px-3 py-1.5 rounded-lg border transition-all',
+                flavorFilter === 'carried'
+                  ? 'bg-emerald-400 text-[#05362B] border-emerald-300'
+                  : 'bg-emerald-500/10 text-emerald-200 border-emerald-400/25 hover:bg-emerald-500/20',
+              ]"
+            >
+              Traemos ({{ signage.carriedFlavorsCount }})
+            </button>
+            <button
+              type="button"
+              @click="flavorFilter = 'available'"
+              :class="[
+                'px-3 py-1.5 rounded-lg border transition-all',
+                flavorFilter === 'available'
+                  ? 'bg-[#F776D4] text-[#05362B] border-[#F776D4]'
+                  : 'bg-[#F776D4]/10 text-[#F776D4] border-[#F776D4]/30 hover:bg-[#F776D4]/20',
+              ]"
+            >
+              Tenemos ({{ signage.activeFlavorsCount }})
+            </button>
+            <button
+              type="button"
+              @click="flavorFilter = 'out_of_stock'"
+              :class="[
+                'px-3 py-1.5 rounded-lg border transition-all',
+                flavorFilter === 'out_of_stock'
+                  ? 'bg-amber-300 text-[#05362B] border-amber-300'
+                  : 'bg-amber-500/10 text-amber-200 border-amber-400/30 hover:bg-amber-500/20',
+              ]"
+            >
+              Sin stock ({{ signage.outOfStockFlavorsCount }})
+            </button>
+            <button
+              type="button"
+              @click="flavorFilter = 'not_carried'"
+              :class="[
+                'px-3 py-1.5 rounded-lg border transition-all',
+                flavorFilter === 'not_carried'
+                  ? 'bg-slate-200 text-[#05362B] border-slate-200'
+                  : 'bg-white/5 text-white/60 border-white/10 hover:bg-white/10',
+              ]"
+            >
+              No traemos ({{ signage.notCarriedFlavorsCount }})
+            </button>
+          </div>
         </div>
 
         <!-- Grilla editable de las 3 columnas -->
@@ -1143,7 +1224,7 @@ onUnmounted(() => {
           >
             <!-- Encabezado editable de la columna -->
             <div class="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
-              <div class="flex-1">
+              <div class="flex-1 min-w-0">
                 <span class="text-[10px] uppercase tracking-widest text-white/50 font-bold">
                   Columna {{ col.column }}
                 </span>
@@ -1153,106 +1234,179 @@ onUnmounted(() => {
                   class="w-full bg-transparent text-sm font-extrabold uppercase tracking-wider text-[#F776D4] focus:outline-none focus:bg-black/20 rounded px-1 -ml-1"
                 />
               </div>
-              <span class="px-2 py-0.5 rounded-full bg-black/30 text-xs font-bold text-white/80 shrink-0">
-                {{ signage.getFlavorsByColumn(col.column, false).length }}/{{ signage.getFlavorsByColumn(col.column, true).length }}
-              </span>
+              <div class="flex flex-col items-end shrink-0">
+                <span
+                  class="px-2 py-0.5 rounded-full bg-black/30 text-xs font-bold text-white/90"
+                  title="Tenemos en stock / Traemos en carta"
+                >
+                  {{ signage.getFlavorsByColumn(col.column, 'available').length }}/{{ signage.getFlavorsByColumn(col.column, 'carried').length }}
+                </span>
+                <span
+                  v-if="signage.getFlavorsByColumn(col.column, 'all').length > signage.getFlavorsByColumn(col.column, 'carried').length"
+                  class="text-[10px] text-white/45 mt-0.5"
+                >
+                  +{{ signage.getFlavorsByColumn(col.column, 'all').length - signage.getFlavorsByColumn(col.column, 'carried').length }} no traemos
+                </span>
+              </div>
             </div>
 
             <!-- Lista de sabores -->
-            <div class="space-y-1.5">
+            <div class="space-y-2">
+              <div
+                v-if="getFilteredColumnFlavors(col.column).length === 0"
+                class="py-6 text-center text-xs text-white/45 border border-dashed border-white/10 rounded-xl"
+              >
+                Sin sabores en este filtro
+              </div>
+
               <div
                 v-for="(flavor, idx) in getFilteredColumnFlavors(col.column)"
                 :key="flavor.id"
                 :class="[
-                  'rounded-xl px-2.5 py-2 border transition-all flex items-center justify-between gap-2',
-                  flavor.active
+                  'rounded-xl px-3 py-2.5 border transition-all flex flex-col gap-2',
+                  flavor.carried && flavor.active
                     ? 'bg-black/25 border-white/10'
-                    : 'bg-black/45 border-white/5 opacity-60',
+                    : flavor.carried && !flavor.active
+                      ? 'bg-amber-950/35 border-amber-400/35'
+                      : 'bg-black/45 border-white/5 opacity-60',
                 ]"
               >
-                <!-- Toggle switch + Nombre -->
-                <div class="flex items-center gap-2.5 min-w-0 flex-1">
-                  <button
-                    type="button"
-                    @click="signage.toggleFlavor(flavor.id)"
-                    :class="[
-                      'w-10 h-5 rounded-full transition-colors relative shrink-0',
-                      flavor.active ? 'bg-[#F776D4]' : 'bg-white/20',
-                    ]"
-                    :title="flavor.active ? 'Disponible (clic para pausar)' : 'Agotado (clic para activar)'"
-                  >
-                    <span
-                      :class="[
-                        'block w-4 h-4 rounded-full bg-white shadow transition-transform absolute top-0.5',
-                        flavor.active ? 'translate-x-5' : 'translate-x-0.5',
-                      ]"
+                <!-- Fila superior: Nombre + Controles rápidos (columna, orden, eliminar) -->
+                <div class="flex items-center justify-between gap-2 min-w-0">
+                  <div class="flex items-center gap-2 min-w-0 flex-1">
+                    <input
+                      v-if="editingFlavorId === flavor.id"
+                      v-model="editingFlavorText"
+                      @blur="commitEditFlavor(flavor.id)"
+                      @keyup.enter="commitEditFlavor(flavor.id)"
+                      @keyup.esc="editingFlavorId = null"
+                      autofocus
+                      class="w-full px-2 py-0.5 rounded bg-[#04231C] border border-[#F776D4] text-sm font-semibold text-white focus:outline-none"
                     />
-                  </button>
+                    <button
+                      v-else
+                      type="button"
+                      @click="startEditFlavor(flavor.id, flavor.name)"
+                      class="text-left text-sm font-bold truncate hover:text-[#F776D4] transition-colors flex-1"
+                      :class="
+                        flavor.carried && flavor.active
+                          ? 'text-white'
+                          : flavor.carried
+                            ? 'line-through decoration-amber-300/70 text-white/75'
+                            : 'text-white/55'
+                      "
+                      title="Clic para renombrar"
+                    >
+                      {{ flavor.name }}
+                    </button>
+                  </div>
 
-                  <input
-                    v-if="editingFlavorId === flavor.id"
-                    v-model="editingFlavorText"
-                    @blur="commitEditFlavor(flavor.id)"
-                    @keyup.enter="commitEditFlavor(flavor.id)"
-                    @keyup.esc="editingFlavorId = null"
-                    autofocus
-                    class="w-full px-2 py-0.5 rounded bg-[#04231C] border border-[#F776D4] text-sm font-semibold text-white focus:outline-none"
-                  />
-                  <button
-                    v-else
-                    type="button"
-                    @click="startEditFlavor(flavor.id, flavor.name)"
-                    class="text-left text-sm font-semibold truncate hover:text-[#F776D4] transition-colors flex-1"
-                    :class="!flavor.active ? 'line-through text-white/60' : 'text-white'"
-                    title="Clic para renombrar"
-                  >
-                    {{ flavor.name }}
-                  </button>
+                  <!-- Controles rápidos: columna, orden, eliminar -->
+                  <div class="flex items-center gap-0.5 shrink-0">
+                    <select
+                      :value="flavor.column"
+                      @change="
+                        signage.updateFlavor(flavor.id, {
+                          column: Number(($event.target as HTMLSelectElement).value) as ColumnNumber,
+                        })
+                      "
+                      class="bg-[#04231C] border border-white/10 rounded text-[10px] font-bold px-1 py-0.5 text-white/80"
+                      title="Mover a columna"
+                    >
+                      <option :value="1">C1</option>
+                      <option :value="2">C2</option>
+                      <option :value="3">C3</option>
+                    </select>
+
+                    <button
+                      type="button"
+                      :disabled="isFlavorListFiltered || idx === 0"
+                      @click="signage.moveFlavorInColumn(flavor.id, 'up')"
+                      class="p-1 rounded hover:bg-white/10 disabled:opacity-25"
+                      :title="isFlavorListFiltered ? 'Quitá el filtro para reordenar' : 'Subir'"
+                    >
+                      <ArrowUp class="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      :disabled="isFlavorListFiltered || idx === getFilteredColumnFlavors(col.column).length - 1"
+                      @click="signage.moveFlavorInColumn(flavor.id, 'down')"
+                      class="p-1 rounded hover:bg-white/10 disabled:opacity-25"
+                      :title="isFlavorListFiltered ? 'Quitá el filtro para reordenar' : 'Bajar'"
+                    >
+                      <ArrowDown class="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      @click="signage.deleteFlavor(flavor.id)"
+                      class="p-1 rounded text-rose-300/70 hover:text-rose-300 hover:bg-rose-500/15"
+                      title="Eliminar sabor"
+                    >
+                      <Trash2 class="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
 
-                <!-- Controles rápidos: columna, orden, eliminar -->
-                <div class="flex items-center gap-0.5 shrink-0">
-                  <select
-                    :value="flavor.column"
-                    @change="
-                      signage.updateFlavor(flavor.id, {
-                        column: Number(($event.target as HTMLSelectElement).value) as ColumnNumber,
-                      })
+                <!-- Fila inferior: Selectores claros "Traemos" y "Tenemos" -->
+                <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.08]">
+                  <!-- Botón "Traemos" -->
+                  <button
+                    type="button"
+                    @click="signage.toggleFlavorCarried(flavor.id)"
+                    :class="[
+                      'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all',
+                      flavor.carried
+                        ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200 hover:bg-emerald-500/30'
+                        : 'bg-white/5 border-white/10 text-white/55 hover:bg-white/10 hover:text-white/85',
+                    ]"
+                    :title="
+                      flavor.carried
+                        ? 'Lo traemos (clic para marcar que NO lo traemos y ocultarlo de TV 1)'
+                        : 'No lo traemos (clic para sumarlo a los gustos que traemos)'
                     "
-                    class="bg-[#04231C] border border-white/10 rounded text-[10px] font-bold px-1 py-0.5 text-white/80"
-                    title="Mover a columna"
                   >
-                    <option :value="1">C1</option>
-                    <option :value="2">C2</option>
-                    <option :value="3">C3</option>
-                  </select>
+                    <Check v-if="flavor.carried" class="w-3 h-3 text-emerald-300" />
+                    <EyeOff v-else class="w-3 h-3 text-white/45" />
+                    <span>{{ flavor.carried ? 'Traemos' : 'No traemos' }}</span>
+                  </button>
 
+                  <!-- Switch "Tenemos" (activo solo si lo traemos) -->
                   <button
+                    v-if="flavor.carried"
                     type="button"
-                    :disabled="idx === 0"
-                    @click="signage.moveFlavorInColumn(flavor.id, 'up')"
-                    class="p-1 rounded hover:bg-white/10 disabled:opacity-25"
-                    title="Subir"
+                    @click="signage.toggleFlavor(flavor.id)"
+                    class="inline-flex items-center gap-2"
+                    :title="
+                      flavor.active
+                        ? 'Tenemos stock (clic para dejarlo tachado suave / sin stock)'
+                        : 'Se terminó — tachado suave en TV 1 (clic cuando vuelva a haber stock)'
+                    "
                   >
-                    <ArrowUp class="w-3.5 h-3.5" />
+                    <span
+                      class="text-[11px] font-bold transition-colors"
+                      :class="flavor.active ? 'text-[#F776D4]' : 'text-amber-300'"
+                    >
+                      {{ flavor.active ? 'Tenemos' : 'Sin stock' }}
+                    </span>
+                    <span
+                      :class="[
+                        'w-9 h-5 rounded-full transition-colors relative shrink-0',
+                        flavor.active
+                          ? 'bg-[#F776D4]'
+                          : 'bg-amber-400/25 border border-amber-300/45',
+                      ]"
+                    >
+                      <span
+                        :class="[
+                          'block w-3.5 h-3.5 rounded-full bg-white shadow transition-transform absolute top-[3px]',
+                          flavor.active ? 'translate-x-[19px]' : 'translate-x-[3px]',
+                        ]"
+                      />
+                    </span>
                   </button>
-                  <button
-                    type="button"
-                    :disabled="idx === getFilteredColumnFlavors(col.column).length - 1"
-                    @click="signage.moveFlavorInColumn(flavor.id, 'down')"
-                    class="p-1 rounded hover:bg-white/10 disabled:opacity-25"
-                    title="Bajar"
-                  >
-                    <ArrowDown class="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    @click="signage.deleteFlavor(flavor.id)"
-                    class="p-1 rounded text-rose-300/70 hover:text-rose-300 hover:bg-rose-500/15"
-                    title="Eliminar sabor"
-                  >
-                    <Trash2 class="w-3.5 h-3.5" />
-                  </button>
+                  <span v-else class="text-[11px] text-white/40 italic">
+                    Oculto en TV 1
+                  </span>
                 </div>
               </div>
             </div>

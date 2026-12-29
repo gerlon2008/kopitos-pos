@@ -23,7 +23,7 @@ import { usePosStore } from '@/stores/pos';
 
 const STORAGE_KEY = 'kopitos_signage_config_v1';
 const BROADCAST_CHANNEL_NAME = 'kopitos_signage_sync_v1';
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 const CLIENT_ID = `client-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
 function createDefaultColumns(): ColumnConfig[] {
@@ -91,15 +91,46 @@ function createDefaultFlavors(): FlavorItem[] {
 
   const list: FlavorItem[] = [];
   col1.forEach((item, idx) =>
-    list.push({ id: `flv-1-${idx + 1}`, name: item.name, column: 1, active: item.active, order: idx })
+    list.push({
+      id: `flv-1-${idx + 1}`,
+      name: item.name,
+      column: 1,
+      carried: item.active,
+      active: item.active,
+      order: idx,
+    })
   );
   col2.forEach((item, idx) =>
-    list.push({ id: `flv-2-${idx + 1}`, name: item.name, column: 2, active: item.active, order: idx })
+    list.push({
+      id: `flv-2-${idx + 1}`,
+      name: item.name,
+      column: 2,
+      carried: item.active,
+      active: item.active,
+      order: idx,
+    })
   );
   col3.forEach((item, idx) =>
-    list.push({ id: `flv-3-${idx + 1}`, name: item.name, column: 3, active: item.active, order: idx })
+    list.push({
+      id: `flv-3-${idx + 1}`,
+      name: item.name,
+      column: 3,
+      carried: item.active,
+      active: item.active,
+      order: idx,
+    })
   );
   return list;
+}
+
+function normalizeFlavorItem(raw: Partial<FlavorItem> & Pick<FlavorItem, 'id' | 'name' | 'column' | 'active' | 'order'>): FlavorItem {
+  const carried = typeof raw.carried === 'boolean' ? raw.carried : Boolean(raw.active);
+  const active = carried ? Boolean(raw.active) : false;
+  return {
+    ...raw,
+    carried,
+    active,
+  };
 }
 
 function createDefaultWeightPrices(): PriceWeightItem[] {
@@ -237,7 +268,7 @@ function createDefaultSettings(): SignageSettings {
     },
     adminPin: '1234',
     adminPinEnabled: true,
-    outOfStockMode: 'hide',
+    outOfStockMode: 'dim',
     showColumnHeaders: true,
     showPinkDots: true,
     monitor1Footer: 'Sin TACC: Consultar variedades disponibles',
@@ -341,11 +372,12 @@ export const useSignageStore = defineStore('signage', () => {
   function applySnapshot(snapshot: Partial<SignageStateSnapshot>) {
     applyingRemote = true;
     try {
+      const isLegacyPreV4 = (snapshot.version ?? 1) < 4;
       if (Array.isArray(snapshot.columns) && snapshot.columns.length === 3) {
         columns.value = snapshot.columns;
       }
       if (Array.isArray(snapshot.flavors)) {
-        flavors.value = snapshot.flavors;
+        flavors.value = snapshot.flavors.map((f) => normalizeFlavorItem(f));
       }
       if (Array.isArray(snapshot.weightPrices)) {
         weightPrices.value = snapshot.weightPrices;
@@ -361,6 +393,9 @@ export const useSignageStore = defineStore('signage', () => {
         settings.value = {
           ...defaults,
           ...snapshot.settings,
+          outOfStockMode: isLegacyPreV4
+            ? 'dim'
+            : snapshot.settings.outOfStockMode || defaults.outOfStockMode,
           monitor2PaymentMethods: normalizePaymentMethods(snapshot.settings.monitor2PaymentMethods),
           customLogo: {
             ...defaults.customLogo,
@@ -459,6 +494,7 @@ export const useSignageStore = defineStore('signage', () => {
             (f) => normalize(f.name) === 'chocolate con naranja'
           );
           if (chocoNaranja) {
+            chocoNaranja.carried = false;
             chocoNaranja.active = false;
           }
 
@@ -588,11 +624,26 @@ export const useSignageStore = defineStore('signage', () => {
   initSync();
 
   // Computeds
-  const activeFlavorsCount = computed(() => flavors.value.filter((f) => f.active).length);
+  const carriedFlavorsCount = computed(() => flavors.value.filter((f) => f.carried).length);
+  const activeFlavorsCount = computed(
+    () => flavors.value.filter((f) => f.carried && f.active).length
+  );
+  const outOfStockFlavorsCount = computed(
+    () => flavors.value.filter((f) => f.carried && !f.active).length
+  );
+  const notCarriedFlavorsCount = computed(() => flavors.value.filter((f) => !f.carried).length);
 
-  function getFlavorsByColumn(col: ColumnNumber, includeInactive = true): FlavorItem[] {
+  function getFlavorsByColumn(
+    col: ColumnNumber,
+    mode: 'all' | 'carried' | 'available' = 'all'
+  ): FlavorItem[] {
     return flavors.value
-      .filter((f) => f.column === col && (includeInactive || f.active))
+      .filter((f) => {
+        if (f.column !== col) return false;
+        if (mode === 'carried') return f.carried;
+        if (mode === 'available') return f.carried && f.active;
+        return true;
+      })
       .sort((a, b) => a.order - b.order);
   }
 
@@ -627,35 +678,70 @@ export const useSignageStore = defineStore('signage', () => {
   });
 
   // Acciones de Sabores
+  /** Alterna si "Tenemos" stock del sabor en este momento (si no lo traíamos, también lo marca en "Traemos") */
   function toggleFlavor(id: string) {
     const item = flavors.value.find((f) => f.id === id);
     if (!item) return;
-    item.active = !item.active;
+    if (!item.carried) {
+      item.carried = true;
+      item.active = true;
+    } else {
+      item.active = !item.active;
+    }
     persistAndBroadcast();
   }
 
-  function addFlavor(name: string, column: ColumnNumber) {
+  /** Alterna si "Traemos" habitualmente este sabor (al quitarlo deja de aparecer en TV 1) */
+  function toggleFlavorCarried(id: string) {
+    const item = flavors.value.find((f) => f.id === id);
+    if (!item) return;
+    if (item.carried) {
+      item.carried = false;
+      item.active = false;
+    } else {
+      item.carried = true;
+      item.active = true;
+    }
+    persistAndBroadcast();
+  }
+
+  function addFlavor(name: string, column: ColumnNumber, carried = true) {
     const trimmed = name.trim();
     if (!trimmed) return;
-    const colItems = getFlavorsByColumn(column, true);
+    const colItems = getFlavorsByColumn(column, 'all');
     const maxOrder = colItems.reduce((acc, f) => Math.max(acc, f.order), -1);
     flavors.value.push({
       id: `flv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: trimmed,
       column,
-      active: true,
+      carried,
+      active: carried,
       order: maxOrder + 1,
     });
     persistAndBroadcast();
   }
 
-  function updateFlavor(id: string, patch: Partial<Pick<FlavorItem, 'name' | 'column' | 'active'>>) {
+  function updateFlavor(
+    id: string,
+    patch: Partial<Pick<FlavorItem, 'name' | 'column' | 'active' | 'carried'>>
+  ) {
     const item = flavors.value.find((f) => f.id === id);
     if (!item) return;
     if (typeof patch.name === 'string') item.name = patch.name;
-    if (typeof patch.active === 'boolean') item.active = patch.active;
+    if (typeof patch.carried === 'boolean') {
+      item.carried = patch.carried;
+      if (!item.carried) {
+        item.active = false;
+      }
+    }
+    if (typeof patch.active === 'boolean') {
+      item.active = patch.active;
+      if (item.active) {
+        item.carried = true;
+      }
+    }
     if (patch.column && patch.column !== item.column) {
-      const targetCol = getFlavorsByColumn(patch.column, true);
+      const targetCol = getFlavorsByColumn(patch.column, 'all');
       const maxOrder = targetCol.reduce((acc, f) => Math.max(acc, f.order), -1);
       item.column = patch.column;
       item.order = maxOrder + 1;
@@ -666,7 +752,7 @@ export const useSignageStore = defineStore('signage', () => {
   function moveFlavorInColumn(id: string, direction: 'up' | 'down') {
     const item = flavors.value.find((f) => f.id === id);
     if (!item) return;
-    const colItems = getFlavorsByColumn(item.column, true);
+    const colItems = getFlavorsByColumn(item.column, 'all');
     const idx = colItems.findIndex((f) => f.id === id);
     const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
     if (idx < 0 || targetIdx < 0 || targetIdx >= colItems.length) return;
@@ -677,7 +763,7 @@ export const useSignageStore = defineStore('signage', () => {
     swapped.order = tempOrder;
 
     // Normalizar órdenes
-    getFlavorsByColumn(item.column, true).forEach((f, i) => {
+    getFlavorsByColumn(item.column, 'all').forEach((f, i) => {
       f.order = i;
     });
     persistAndBroadcast();
@@ -688,9 +774,12 @@ export const useSignageStore = defineStore('signage', () => {
     persistAndBroadcast();
   }
 
+  /** Repone o pausa el stock ("Tenemos") solo de los sabores que actualmente "Traemos" */
   function setAllFlavorsActive(active: boolean) {
     flavors.value.forEach((f) => {
-      f.active = active;
+      if (f.carried) {
+        f.active = active;
+      }
     });
     persistAndBroadcast();
   }
@@ -937,13 +1026,17 @@ export const useSignageStore = defineStore('signage', () => {
     cloudStatus,
     cloudErrorMessage,
     cloudInitialized,
+    carriedFlavorsCount,
     activeFlavorsCount,
+    outOfStockFlavorsCount,
+    notCarriedFlavorsCount,
     activeWeightPrices,
     activeLeftCategories,
     activeRightCategories,
     activePlaylist,
     getFlavorsByColumn,
     toggleFlavor,
+    toggleFlavorCarried,
     addFlavor,
     updateFlavor,
     moveFlavorInColumn,

@@ -9,14 +9,14 @@ import SeasonalEffects from '@/components/signage/SeasonalEffects.vue';
 const signage = useSignageStore();
 
 const columnsData = computed(() => {
-  const includeInactive = signage.settings.outOfStockMode === 'dim';
+  const filterMode = signage.settings.outOfStockMode === 'dim' ? 'carried' : 'available';
   return ([1, 2, 3] as ColumnNumber[]).map((colNum) => {
     const config = signage.columns.find((c) => c.column === colNum) || {
       column: colNum,
       title: `COLUMNA ${colNum}`,
       accent: colNum === 2 ? 'white' : 'pink',
     };
-    const items = signage.getFlavorsByColumn(colNum, includeInactive);
+    const items = signage.getFlavorsByColumn(colNum, filterMode);
     return {
       ...config,
       items,
@@ -40,13 +40,14 @@ const baseFlavorFontSize = computed(() => {
 });
 
 // Evita cortes con "..." en nombres muy largos sin achicar el resto de los sabores
-function getFlavorFontSize(name: string): string {
-  const len = name.trim().length;
+function getFlavorFontSize(name: string, isOutOfStock = false): string {
+  const len = name.trim().length + (isOutOfStock ? 6 : 0);
   const base = baseFlavorFontSize.value;
   if (len <= 21) return base;
-  if (len <= 25) return `calc(${base} * 0.94)`;
-  if (len <= 29) return `calc(${base} * 0.87)`;
-  return `calc(${base} * 0.78)`;
+  if (len <= 25) return `calc(${base} * 0.92)`;
+  if (len <= 29) return `calc(${base} * 0.85)`;
+  if (len <= 33) return `calc(${base} * 0.74)`;
+  return `calc(${base} * 0.68)`;
 }
 
 function toggleFullscreen() {
@@ -102,7 +103,7 @@ function toggleFullscreen() {
         <div
           v-for="col in columnsData"
           :key="col.column"
-          class="flex flex-col min-h-0 rounded-2xl border border-white/20 px-[0.9vw] py-[0.6vh] bg-black/[0.06]"
+          class="flex flex-col min-h-0 min-w-0 overflow-hidden rounded-2xl border border-white/20 px-[0.9vw] py-[0.6vh] bg-black/[0.06]"
         >
           <!-- Encabezado opcional de columna -->
           <div
@@ -121,7 +122,7 @@ function toggleFullscreen() {
 
           <!-- Filas de sabores optimizadas para lectura a distancia -->
           <ul
-            class="flex-1 min-h-0 grid"
+            class="flex-1 min-h-0 min-w-0 grid"
             :style="{
               gridTemplateRows: `repeat(${Math.max(col.items.length, 1)}, minmax(0, 1fr))`,
             }"
@@ -129,24 +130,28 @@ function toggleFullscreen() {
             <li
               v-for="(flavor, idx) in col.items"
               :key="flavor.id"
-              class="flex items-center justify-between gap-1.5 min-h-0"
-              :class="[
-                idx < col.items.length - 1 ? 'border-b border-white/[0.14]' : '',
-                !flavor.active ? 'opacity-35' : '',
-              ]"
+              class="flex items-center justify-between gap-1.5 min-h-0 min-w-0 overflow-hidden"
+              :class="idx < col.items.length - 1 ? 'border-b border-white/[0.14]' : ''"
             >
-              <div class="flex items-center gap-[0.45vw] min-w-0">
+              <div
+                class="flex items-center gap-[0.45vw] min-w-0 transition-opacity duration-300"
+                :class="!flavor.active ? 'opacity-45' : ''"
+              >
                 <span
                   v-if="signage.settings.showPinkDots"
                   class="shrink-0 rounded-full"
-                  :class="flavor.active ? 'bg-[#F776D4] shadow-[0_0_8px_rgba(247,118,212,0.75)]' : 'bg-white/40'"
+                  :class="flavor.active ? 'bg-[#F776D4] shadow-[0_0_8px_rgba(247,118,212,0.75)]' : 'bg-white/35'"
                   style="width: min(0.5vw, 0.88vh); height: min(0.5vw, 0.88vh);"
                 />
                 <span
-                  class="font-signage-flavor font-extrabold text-white signage-text-shadow leading-none truncate tracking-[-0.01em]"
-                  :class="!flavor.active ? 'line-through decoration-white/60' : ''"
+                  class="font-signage-flavor font-extrabold signage-text-shadow leading-none truncate tracking-[-0.01em]"
+                  :class="
+                    !flavor.active
+                      ? 'text-white/85 line-through decoration-white/75 decoration-[2px]'
+                      : 'text-white'
+                  "
                   :style="{
-                    fontSize: getFlavorFontSize(flavor.name),
+                    fontSize: getFlavorFontSize(flavor.name, !flavor.active),
                     wordSpacing: '-0.05em',
                   }"
                 >
@@ -156,8 +161,8 @@ function toggleFullscreen() {
 
               <span
                 v-if="!flavor.active"
-                class="shrink-0 uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-black/30 text-white/80"
-                style="font-size: min(0.8vw, 1.4vh);"
+                class="shrink-0 uppercase font-bold tracking-wider px-[0.45vw] py-[0.18vh] rounded-md bg-black/25 border border-white/15 text-white/65"
+                style="font-size: min(0.7vw, 1.2vh);"
               >
                 Sin stock
               </span>

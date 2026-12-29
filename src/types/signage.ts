@@ -21,6 +21,9 @@ export interface FlavorItem {
   id: string;
   name: string;
   column: ColumnNumber;
+  /** Si el sabor forma parte de la carta habitual que traemos ("Traemos"). Si es false, no aparece en TV 1. */
+  carried: boolean;
+  /** Si actualmente hay stock disponible ("Tenemos"). Cuando carried es true y active es false, se muestra tachado suave. */
   active: boolean;
   order: number;
   /** Referencia opcional para futura vinculación con stock de latas del POS */
